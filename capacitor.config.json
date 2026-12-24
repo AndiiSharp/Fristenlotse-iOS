@@ -1,0 +1,21 @@
+{
+  "appId": "de.fristenlotse.ios",
+  "appName": "Fristenlotse",
+  "webDir": "www",
+  "backgroundColor": "#0D1E3A",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0D1E3A",
+    "scrollEnabled": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "launchShowDuration": 400,
+      "launchFadeOutDuration": 250,
+      "backgroundColor": "#0D1E3A",
+      "showSpinner": false
+    }
+  }
+}

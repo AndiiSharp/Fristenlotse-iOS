@@ -1,0 +1,3 @@
+NSCameraUsageDescription = "Fristenlotse nutzt die Kamera, um Vertragsdokumente zu scannen und Fristen lokal per OCR auszulesen. Alle Daten bleiben auf deinem Gerät.";
+NSPhotoLibraryUsageDescription = "Fristenlotse liest von dir ausgewählte Fotos von Verträgen ein. Die Bilder bleiben auf deinem Gerät.";
+NSFaceIDUsageDescription = "Mit Face ID entsperrst du deine Vertragsübersicht.";
