@@ -1,1621 +1,327 @@
-// Fristenlotse v4.0 – Vollständige iOS-Benutzeroberfläche (100 % offline)
-import {
-  AccentPalette,
-  BillingCycle,
-  CancellationReason,
-  CancellationStatus,
-  ContractCategory,
-  ContractUrgency,
-  NoticeAnchor,
-  NoticePeriodUnit,
-  OcrConfidence,
-  PaymentMethod,
-  ReminderProfile,
-  RenewalMode,
-  SortOption,
-  ThemeMode,
-  allDocumentPaths,
-  checklistProgress,
-  createContract,
-  defaultCancellationChecklist,
-  displayTitle,
-  isEffectiveCancelled,
-  isInTrash,
-  latestPriceIncreasePercent,
-  todayIso,
-} from "./models.js";
-import {
-  CancellationLetterGenerator,
-  ContractHealthAnalyzer,
-  CostCalculator,
-  CsvExporter,
-  DeadlineCalculator,
-  GermanContractOcrParser,
-  IcsCalendarExporter,
-  PinHasher,
-  SavingsAdvisor,
-  daysInMonth,
-  formatGermanDate,
-  makeIso,
-  parseIsoDate,
-  plusDays,
-  toEpochDay,
-} from "./domain.js";
-import { PROVIDER_TEMPLATES, searchProviderTemplates } from "./templates.js";
-import { buildCancellationLetterPdf, buildPortfolioOverviewPdf } from "./pdf.js";
-import { Store, bytesToBase64, isNative } from "./store.js";
+// Fristenlotse iOS: Oberfläche und Ablauf (Vanilla JS).
+import { unzipSync, zipSync } from "fflate";
+import { ANCHORS, CATEGORIES, CHECKLIST, CYCLES, ICONS, PAYMENTS, PROFILES, PROVIDERS, REASONS, RENEWALS, STATES, UNITS } from "./data.js";
+import { DEFAULTS, FOLDER, alerts, before, calendar, cents, clock, confirm, count, date, dayOf, dayOfMonth, dayShort, decrypt, encrypt, endFor, eur, euro, events, explain, fileName, firstOf, fix, foundIn, fromBase64, fromIso, hashPin, inDays, isGone, isKept, isSealed, iso, letter, live, log, make, monthName, monthOf, monthYear, monthly, noon, payload, payments, perUse, plan, readContract, readPayload, readTable, reasonFor, revive, rise, rule, send as sendOff, sentDay, setPrice, short, span, subject, table, title, toBase64, today, totals, upcoming, urgency, verifyPin, waiting, weekday, yearly } from "./fristen.js";
+import { letterPdf, listPdf } from "./pdf.js";
+import { clearState, exampleState, loadState, saveState, savedRaw } from "./store.js";
+import { icon, notify, theme } from "./kit.js";
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const esc = (s) =>
-  String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+const VERSION = "2.0.0";
+const WEB = "https://andiisharp.github.io/Fristenlotse-iOS/";
+const Cap = window.Capacitor?.Plugins || {};
+const Native = Cap.FristenNative;
 
-const MONTHS_DE = [
-  "Januar", "Februar", "März", "April", "Mai", "Juni",
-  "Juli", "August", "September", "Oktober", "November", "Dezember",
-];
-const MONTHS_SHORT = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+let state = loadState();
+let tab = 0, page = "", more = 6;
+let locked = Boolean(state.settings.pinHash);
+let biometry = "", documents = false, setup = false;
 
-const ICONS = {
-  contracts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
-  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>',
-  stats: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>',
-  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
-  back: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
-  vault: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
-};
+// ---------- Helfer ----------
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ico = (n) => (ICONS[n] ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + "</svg>" : icon(n));
+const val = (id) => (document.getElementById(id)?.value ?? "").trim();
+const T = () => today();
+const toast = (msg, undo) => notify(msg, undo);
+function haptic(style = "LIGHT") { try { Cap.Haptics?.impact({ style }); } catch {} }
+/** Speichert, meldet und zeichnet neu. Mit undoable lässt sich der Schritt auf den zuletzt gespeicherten Stand zurücknehmen. */
+function changed(msg, undoable = false) {
+  const before = undoable ? savedRaw() : null;
+  saveState(state); if (undoable) haptic();
+  if (msg) toast(msg, before ? () => { state = JSON.parse(before); changed("Rückgängig gemacht."); } : undefined);
+  render(); remind();
+}
+/** Name, Akzent hell, Akzent dunkel, Grund hell, Grund dunkel, Karte dunkel. */
+const THEMES = { pflaume: ["Pflaume", "#74309a", "#d3a6f2", "#f4f1f6", "#110e14", "#1d1922"], blau: ["Blau", "#1b5fa8", "#8bbef5", "#eef1f6", "#0d1117", "#181d25"], gruen: ["Grün", "#1f7048", "#86d6ac", "#eef3ef", "#0c110e", "#17201b"], rost: ["Rost", "#a5401a", "#ffae8c", "#f6f1ee", "#130f0d", "#211a17"], graphit: ["Graphit", "#3f444c", "#c4cad3", "#eff0f2", "#0f1012", "#1b1d20"] };
+function applyTheme() { const s = state.settings, w = THEMES[s.theme] || THEMES.pflaume, dark = Boolean(s.darkMode); theme({ accent: w[dark ? 2 : 1], accent2: "#d9480f", lightBg: w[3], darkBg: w[4], darkCard: w[5], dark, highContrast: s.highContrast, reducedMotion: s.reducedMotion }); }
 
-const CAT_EMOJI = {
-  MOBILFUNK: "📱", INTERNET: "🌐", STROM_GAS: "⚡", VERSICHERUNG: "🛡️",
-  FITNESS: "🏋️", STREAMING: "🎬", MIETE: "🏠", ZEITUNG_MAGAZIN: "📰",
-  SOFTWARE: "💻", SONSTIGES: "📄",
-};
+const btn = (act, label, cls = "", extra = "") => '<button class="btn ' + cls + '" data-act="' + act + '" ' + extra + ">" + label + "</button>";
+const add = (act, label) => btn(act, icon("plus") + label, "btn-primary btn-block add");
+const card = (title, body, cls = "") => '<section class="card ' + cls + '">' + (title ? "<h3>" + esc(title) + "</h3>" : "") + body + "</section>";
+const empty = (text) => '<p class="empty">' + esc(text) + "</p>";
+const lib = (title, note, body, open = false) => '<details class="lib"' + (open ? " open" : "") + "><summary><b>" + esc(title) + "</b>" + (note ? '<br><span class="small">' + esc(note) + "</span>" : "") + "</summary>" + body + "</details>";
+const res = (label, v, cls = "") => '<div class="row res"><span>' + esc(label) + '</span><b class="num ' + cls + '">' + esc(v) + "</b></div>";
+const bar = (pct, cls = "", color = "") => '<div class="bar-track"><div class="bar-fill ' + cls + '" style="width:' + Math.max(0, Math.min(100, pct)) + "%" + (color ? ";background:" + color : "") + '"></div></div>';
+function field(id, label, value = "", type = "text", extra = "") {
+  if (type === "textarea") return '<label class="fld">' + esc(label) + '<textarea id="' + id + '" rows="3" ' + extra + ">" + esc(value) + "</textarea></label>";
+  if (type === "number") { type = "text"; extra = 'inputmode="decimal" ' + extra; }
+  return '<label class="fld">' + esc(label) + '<input id="' + id + '" type="' + type + '" value="' + esc(value) + '" ' + extra + " /></label>";
+}
+const options = (list, current) => list.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(v) === String(current) ? " selected" : "") + ">" + esc(l) + "</option>").join("");
+const select = (id, label, map, current, extra = "") => '<label class="fld">' + esc(label) + '<select id="' + id + '" ' + extra + ">" + options(Array.isArray(map) ? map : Object.entries(map), current) + "</select></label>";
+const sw = (id, label, on, note = "", set = true) => '<label class="switch-row"><span>' + esc(label) + (note ? '<br><span class="small">' + esc(note) + "</span>" : "") + '</span><input type="checkbox" ' + (set ? 'data-set="' : 'id="') + id + '"' + (on ? " checked" : "") + " /></label>";
+const grid = (x) => '<div class="field-grid">' + x + "</div>";
+const line = (act, title, note, right = "", left = "", cls = "") => '<button class="list-item ' + cls + '" data-act="' + act + '">' + left + '<div class="mid"><b>' + esc(title) + "</b>" + (note ? '<div class="small">' + note + "</div>" : "") + "</div>" + right + "</button>";
+const fileBtn = (id, label, accept, cls = "") => '<label class="btn ' + cls + '">' + label + '<input id="' + id + '" type="file" accept="' + accept + '" hidden /></label>';
 
-const state = {
-  route: "dashboard", // dashboard | calendar | statistics | settings | detail | edit | vault | trash
-  detailId: null,
-  editId: null,
-  editDraft: null,
-  ocrConfidences: {},
-  locked: false,
-  pinInput: "",
-  pinError: "",
-  onboardingStep: 0,
-  // Dashboard filters
-  search: "",
-  statusFilter: "ALL", // ALL | URGENT | SOON | TRIAL | CANCELLED
-  categoryFilter: "ALL",
-  tagFilter: "ALL",
-  sortBy: "URGENCY",
-  // Calendar
-  calYear: new Date().getFullYear(),
-  calMonth: new Date().getMonth() + 1,
-  calSelectedIso: todayIso(),
-  // What-If simulator
-  whatIfExcluded: new Set(),
-  // Modals
-  modal: null, // null | { type, ... }
-  lastTrashedId: null,
-  lastBackgroundAt: 0,
-};
+function openModal(html) { document.getElementById("toast-root").innerHTML = ""; const r = document.getElementById("modal-root"); r.innerHTML = '<div class="modal-backdrop"><div class="modal-sheet" role="dialog" aria-modal="true">' + html + "</div></div>"; r.firstChild.onclick = (e) => { if (e.target === r.firstChild) closeModal(); }; }
+function closeModal() { document.getElementById("modal-root").innerHTML = ""; }
+function form(title, html, save, extra = "", label = "Speichern") {
+  openModal("<h3>" + esc(title) + "</h3>" + html + '<div class="row foot">' + btn("close", "Abbrechen") + extra + '<button class="btn btn-primary" id="fsave">' + label + "</button></div>");
+  document.getElementById("fsave").onclick = () => { if (save() !== false) closeModal(); };
+}
+const need = (msg) => { toast(msg); return false; };
+const drop = (id, what) => btn("del:" + id, icon("trash"), "btn-danger", 'aria-label="' + what + ' löschen"');
 
-let toastTimer = null;
-function showToast(msg, actionLabel = null, onAction = null) {
-  const el = $("#toast");
-  if (!el) return;
-  el.innerHTML = `<span>${esc(msg)}</span>${actionLabel ? `<button type="button" id="toastAct">${esc(actionLabel)}</button>` : ""}`;
-  el.classList.add("show");
-  if (actionLabel && onAction) {
-    $("#toastAct", el)?.addEventListener("click", () => {
-      el.classList.remove("show");
-      onAction();
-    });
+async function shareFile(filename, content, title) {
+  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+  if (Cap.Filesystem && Cap.Share) {
+    try { const r = await Cap.Filesystem.writeFile({ path: filename, data: toBase64(bytes), directory: "CACHE" }); await Cap.Share.share({ title, url: r.uri }); }
+    catch (e) { if (!/cancel/i.test(String(e?.message))) toast("Teilen hat nicht geklappt. Bitte versuche es noch einmal."); }
+    return;
   }
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 3600);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes])); a.download = filename; a.click(); toast(filename + " gespeichert");
 }
 
-function applyTheme() {
-  const s = Store.db.settings;
-  const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const dark = s.themeMode === "DARK" || (s.themeMode === "SYSTEM" && sysDark);
-  document.body.dataset.theme = dark ? "DARK" : "LIGHT";
-  document.body.dataset.palette = AccentPalette[s.accentPalette] ? s.accentPalette : "OCEAN_3D";
-  document.body.dataset.hc = s.highContrast ? "1" : "0";
-  document.body.dataset.rm = s.reducedMotion ? "1" : "0";
-  document.body.dataset["3d"] = s.depth3DEnabled ? "1" : "0";
-  Store.updateStatusBar(dark);
-}
 
-function getContract(id) {
-  return Store.db.contracts.find((c) => Number(c.id) === Number(id)) || null;
-}
+// ---------- Dokumente (liegen als Dateien im App-Ordner) ----------
+const memory = {};
+async function storeDoc(b64, name) { const path = FOLDER + (name || Date.now() + "-" + Math.random().toString(36).slice(2, 6) + ".jpg"); if (Cap.Filesystem) await Cap.Filesystem.writeFile({ path, data: b64, directory: "DATA", recursive: true }); else memory[path] = b64; return path; }
+async function readDoc(path) { try { return Cap.Filesystem ? (await Cap.Filesystem.readFile({ path, directory: "DATA" })).data : memory[path] || ""; } catch { return ""; } }
+function shrink(file) { return new Promise((ok, no) => { const i = new Image(), u = URL.createObjectURL(file); i.onload = () => { const k = Math.min(1, 2000 / Math.max(i.width, i.height)), c = document.createElement("canvas"); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL("image/jpeg", 0.82).split(",")[1]); }; i.onerror = no; i.src = u; }); }
+const isPdf = (a) => a.mimeType === "application/pdf";
+async function takeFile(file) { const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name), b64 = pdf ? toBase64(new Uint8Array(await file.arrayBuffer())) : await shrink(file); return { b64, a: { path: await storeDoc(b64, Date.now() + (pdf ? ".pdf" : ".jpg")), label: pdf ? file.name.replace(/\.pdf$/i, "").slice(0, 40) : "Foto", mimeType: pdf ? "application/pdf" : "image/jpeg", addedAtMillis: Date.now() } }; }
+async function showDocs() { for (const e of document.querySelectorAll("[data-doc]")) { const b = await readDoc(e.dataset.doc); if (e.isConnected) e.innerHTML = b ? '<img src="data:image/jpeg;base64,' + b + '" alt="" />' : ico("paper"); } }
 
-function countdownText(dl, c) {
-  if (isEffectiveCancelled(c)) return `Beendet: ${formatGermanDate(dl.effectiveEndDate)}`;
-  if (dl.missedCurrentPeriod) return `Frist verpasst · Nächste: ${formatGermanDate(dl.nextCancellationDeadline)}`;
-  if (dl.daysUntilDeadline < 0) return `Überfällig (${Math.abs(dl.daysUntilDeadline)} T.)`;
-  if (dl.daysUntilDeadline === 0) return c.noticeAnchor === "ANYTIME" ? "Jederzeit kündbar" : "Heute fällig!";
-  if (dl.daysUntilDeadline === 1) return "Noch 1 Tag";
-  return `Noch ${dl.daysUntilDeadline} Tage (${formatGermanDate(dl.nextCancellationDeadline)})`;
-}
+// ---------- Daten ----------
+const byId = (id) => state.contracts.find((x) => x.id === Number(id));
+const names = (map) => Object.entries(map).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]);
+const mark = (c) => '<span class="mark">' + ico(CATEGORIES[c.category][1]) + "</span>";
+const whole = (id, max) => { const s = val(id); return /^\d{1,3}$/.test(s) && Number(s) <= max ? Number(s) : s ? NaN : 0; };
+const sender = () => state.settings;
+const per = (c) => eur(c.amountCents) + " " + CYCLES[c.billingCycle][2];
 
-// ==================== Navigation ====================
-
-function go(route, opts = {}) {
-  state.route = route;
-  if (opts.detailId !== undefined) state.detailId = opts.detailId;
-  if (opts.editId !== undefined) state.editId = opts.editId;
-  if (opts.editDraft !== undefined) state.editDraft = opts.editDraft;
-  if (opts.ocrConfidences !== undefined) state.ocrConfidences = opts.ocrConfidences;
-  state.modal = null;
-  render();
-}
-
-function openNewContract(prefill = null, confidences = {}) {
-  const base = createContract({
-    reminderProfile: Store.db.settings.defaultReminderProfile || "STANDARD",
-    ...(prefill || {}),
-  });
-  go("edit", { editId: null, editDraft: base, ocrConfidences: confidences });
-}
-
-function openEditContract(id) {
-  const c = getContract(id);
-  if (!c) return;
-  go("edit", { editId: c.id, editDraft: structuredClone(c), ocrConfidences: {} });
-}
-
-// ==================== Renderers ====================
-
-function renderOnboarding() {
-  const slides = [
-    {
-      emoji: "🛡️",
-      title: "Willkommen bei Fristenlotse",
-      text: "Behalte alle Verträge, Abos, Probeabos und Kündigungsfristen im Blick – 100 % offline, ohne Konto, ohne Cloud und ohne Tracking.",
-    },
-    {
-      emoji: "📷",
-      title: "Scannen, erkennen & erinnern",
-      text: "Scanne Vertragsdokumente direkt auf dem Gerät per Apple Vision OCR, nutze 48+ deutsche Anbieter-Vorlagen und lass dich rechtzeitig erinnern.",
-    },
-    {
-      emoji: "💶",
-      title: "Kündigen & bares Geld sparen",
-      text: "Erstelle formelle deutsche Kündigungsbriefe als PDF, prüfe deinen Vertrags-Gesundheits-Score und teste Sparziele im Was-wäre-wenn-Rechner.",
-    },
-  ];
-  const s = slides[state.onboardingStep] || slides[0];
-  return `
-    <div class="center-screen">
-      <div style="font-size:64px;margin-bottom:14px">${s.emoji}</div>
-      <h1 style="margin:0 0 10px;font-size:26px;font-weight:800">${esc(s.title)}</h1>
-      <p style="max-width:360px;opacity:0.9;margin:0 0 26px;font-size:15px">${esc(s.text)}</p>
-      <div style="display:flex;gap:8px;margin-bottom:26px">
-        ${slides.map((_, i) => `<div style="width:${i === state.onboardingStep ? 24 : 8}px;height:8px;border-radius:99px;background:${i === state.onboardingStep ? "#fff" : "rgba(255,255,255,0.35)"}"></div>`).join("")}
-      </div>
-      <div style="width:100%;max-width:320px;display:flex;flex-direction:column;gap:10px">
-        ${state.onboardingStep < 2
-          ? `<button class="btn btn-block" id="obNext" style="background:#fff;color:#0D1E3A">Weiter</button>`
-          : `
-            <button class="btn btn-block" id="obStartDemo" style="background:#fff;color:#0D1E3A">Mit Beispielverträgen starten</button>
-            <button class="btn btn-block" id="obStartBlank" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.3)">Leer starten</button>
-          `}
-      </div>
-    </div>
-  `;
-}
-
-function renderAppLock() {
-  const bio = Store.db.settings.biometricEnabled && Store.nativeFeatures.biometry;
-  return `
-    <div class="center-screen">
-      <div style="font-size:48px;margin-bottom:8px">🔒</div>
-      <h1 style="margin:0 0 6px;font-size:24px;font-weight:800">Fristenlotse gesperrt</h1>
-      <p style="margin:0;opacity:0.85;font-size:14px">Bitte PIN eingeben${bio ? ` oder ${esc(Store.nativeFeatures.biometry)} nutzen` : ""}</p>
-      <div class="pin-dots">
-        ${[0,1,2,3,4,5].map((i) => `<div class="pin-dot ${i < state.pinInput.length ? "filled" : ""}"></div>`).join("")}
-      </div>
-      ${state.pinError ? `<div style="color:#FDA4AF;font-weight:700;font-size:13px;margin-bottom:8px">${esc(state.pinError)}</div>` : ""}
-      <div class="numpad">
-        ${["1","2","3","4","5","6","7","8","9", bio ? "BIO" : "", "0", "DEL"].map((k) =>
-          k ? `<button class="numkey" data-pin="${k}">${k === "DEL" ? "⌫" : k === "BIO" ? "🔐" : k}</button>` : `<div></div>`
-        ).join("")}
-      </div>
-      <button class="btn" id="pinUnlockBtn" style="margin-top:16px;background:#fff;color:#0D1E3A;min-width:180px">Entsperren</button>
-    </div>
-  `;
-}
-
-function renderDashboard() {
-  const today = todayIso();
-  const visible = Store.db.contracts.filter((c) => !isInTrash(c));
-  const trashCount = Store.db.contracts.filter((c) => isInTrash(c)).length;
-  const summary = CostCalculator.summarize(visible, today);
-  const realized = CostCalculator.realizedYearlySavingsCents(visible);
-  const budget = Store.db.settings.monthlyBudgetCents || 0;
-  const budgetPct = budget > 0 ? Math.min(100, Math.round((summary.totalMonthlyCents / budget) * 100)) : 0;
-
-  const allTags = [...new Set(visible.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "de"));
-
-  // Filter & sort
-  const q = state.search.trim().toLowerCase();
-  const enriched = visible.map((c) => ({ c, dl: DeadlineCalculator.calculate(c, today) }));
-  const filtered = enriched.filter(({ c, dl }) => {
-    if (q) {
-      const hay = [c.providerName, c.contractTitle, c.customerNumber, c.notes, ...(c.tags || [])].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    if (state.statusFilter === "URGENT" && dl.urgency !== "URGENT") return false;
-    if (state.statusFilter === "SOON" && dl.urgency !== "SOON") return false;
-    if (state.statusFilter === "TRIAL" && !c.isTrial) return false;
-    if (state.statusFilter === "CANCELLED" && !isEffectiveCancelled(c)) return false;
-    if (state.categoryFilter !== "ALL" && c.category !== state.categoryFilter) return false;
-    if (state.tagFilter !== "ALL" && !(c.tags || []).includes(state.tagFilter)) return false;
+// ---------- Erinnerungen ----------
+async function remind(ask = false) {
+  const LN = Cap.LocalNotifications;
+  if (!LN) return !ask;
+  try {
+    const old = ((await LN.getPending()).notifications || []).map((n) => ({ id: n.id })), s = state.settings;
+    if (old.length) await LN.cancel({ notifications: old });
+    if (!s.onboardingDone || !s.remind) return true;
+    const perm = ask ? await LN.requestPermissions() : await LN.checkPermissions();
+    if (perm.display !== "granted") return false;
+    const list = [];
+    for (const x of alerts(state, T())) { const at = new Date(noon(x.day)); at.setHours(0, s.remindMinute, 0, 0); if (at.getTime() < Date.now() + 20000) continue; list.push({ id: 9200 + list.length, title: x.title, body: x.body, schedule: { at, allowWhileIdle: true } }); if (list.length === 60) break; }
+    if (list.length) await LN.schedule({ notifications: list });
     return true;
-  });
-
-  filtered.sort((a, b) => {
-    if (Boolean(a.c.isPinned) !== Boolean(b.c.isPinned)) return a.c.isPinned ? -1 : 1;
-    switch (state.sortBy) {
-      case "COST_DESC": return CostCalculator.monthlyEquivalentCents(b.c) - CostCalculator.monthlyEquivalentCents(a.c);
-      case "COST_ASC": return CostCalculator.monthlyEquivalentCents(a.c) - CostCalculator.monthlyEquivalentCents(b.c);
-      case "PROVIDER_AZ": return a.c.providerName.localeCompare(b.c.providerName, "de");
-      case "RATING_ASC": return (a.c.satisfactionRating || 99) - (b.c.satisfactionRating || 99);
-      case "NEWEST": return (b.c.updatedAtMillis || 0) - (a.c.updatedAtMillis || 0);
-      default: {
-        const ac = isEffectiveCancelled(a.c) ? 1 : 0;
-        const bc = isEffectiveCancelled(b.c) ? 1 : 0;
-        if (ac !== bc) return ac - bc;
-        return a.dl.daysUntilDeadline - b.dl.daysUntilDeadline;
-      }
-    }
-  });
-
-  return `
-    <div class="topbar">
-      <h1>Fristenlotse</h1>
-      <div class="topbar-actions">
-        <button class="btn-icon" id="btnVault" title="Dokumenten-Tresor">${ICONS.vault}</button>
-        <button class="btn-icon" id="btnTrash" title="Papierkorb (${trashCount})">${ICONS.trash}</button>
-      </div>
-    </div>
-    <div class="scroll"><div class="container">
-      <div class="hero-3d">
-        <div class="hero-label">Aktive Fixkosten / Monat</div>
-        <div class="hero-amount">${CostCalculator.formatEuro(summary.totalMonthlyCents)}</div>
-        <div class="hero-sub">${CostCalculator.formatEuro(summary.totalYearlyCents)} pro Jahr · ${summary.activeCount} aktiv${summary.cancelledCount ? ` · ${summary.cancelledCount} gekündigt` : ""}</div>
-        ${budget > 0 ? `
-          <div style="margin-top:10px">
-            <div style="display:flex;justify-content:space-between;font-size:11.5px;opacity:0.9;margin-bottom:4px">
-              <span>Monatsbudget (${CostCalculator.formatEuro(budget)})</span>
-              <span>${budgetPct} %${summary.totalMonthlyCents > budget ? " ⚠️" : ""}</span>
-            </div>
-            <div style="height:6px;border-radius:99px;background:rgba(255,255,255,0.22);overflow:hidden">
-              <div style="height:100%;width:${budgetPct}%;background:${summary.totalMonthlyCents > budget ? "#FDA4AF" : "#6EE7B7"};border-radius:99px"></div>
-            </div>
-          </div>
-        ` : ""}
-        <div class="hero-kpis">
-          <div class="hero-kpi"><div class="k">Fällig ≤30 T.</div><div class="v">${summary.dueWithin30DaysCount}</div></div>
-          <div class="hero-kpi"><div class="k">Sparpotenzial</div><div class="v">${CostCalculator.formatEuro(summary.savingsYearlyCents)}</div></div>
-          <div class="hero-kpi"><div class="k">Schon gespart</div><div class="v">${CostCalculator.formatEuro(realized)}</div></div>
-        </div>
-      </div>
-
-      <div class="search-row">
-        <input class="input" id="searchInput" type="search" placeholder="Anbieter, Tarif, Tag, Kunden-Nr. suchen…" value="${esc(state.search)}" />
-        <select class="input" id="sortSelect" style="width:auto;max-width:155px">
-          ${Object.values(SortOption).map((o) => `<option value="${o.name}" ${state.sortBy === o.name ? "selected" : ""}>${esc(o.label)}</option>`).join("")}
-        </select>
-      </div>
-
-      <div class="chips">
-        ${[
-          ["ALL", `Alle (${visible.length})`],
-          ["URGENT", "🔴 Dringend"],
-          ["SOON", "🟠 Bald fällig"],
-          ["TRIAL", "🟣 Probeabos"],
-          ["CANCELLED", "⚪ Gekündigt"],
-        ].map(([k, lbl]) => `<button class="chip ${state.statusFilter === k ? "active" : ""}" data-sfilter="${k}">${lbl}</button>`).join("")}
-      </div>
-
-      <div class="chips">
-        <button class="chip ${state.categoryFilter === "ALL" ? "active" : ""}" data-cfilter="ALL">Alle Kategorien</button>
-        ${Object.values(ContractCategory).map((cat) =>
-          `<button class="chip ${state.categoryFilter === cat.name ? "active" : ""}" data-cfilter="${cat.name}">${CAT_EMOJI[cat.name]} ${esc(cat.displayName)}</button>`
-        ).join("")}
-      </div>
-
-      ${allTags.length ? `
-        <div class="chips">
-          <button class="chip ${state.tagFilter === "ALL" ? "active" : ""}" data-tfilter="ALL">Alle Tags</button>
-          ${allTags.map((t) => `<button class="chip ${state.tagFilter === t ? "active" : ""}" data-tfilter="${esc(t)}">#${esc(t)}</button>`).join("")}
-        </div>
-      ` : ""}
-
-      ${filtered.length === 0 ? `
-        <div class="card empty">
-          <div style="font-size:38px;margin-bottom:8px">🧭</div>
-          <div style="font-weight:800;font-size:16px;color:var(--text)">Keine Verträge gefunden</div>
-          <p style="margin:6px 0 14px">Tippe auf +, um einen Vertrag zu scannen oder aus 48+ deutschen Vorlagen auszuwählen.</p>
-          <button class="btn btn-primary" id="btnEmptyAdd">+ Vertrag hinzufügen</button>
-        </div>
-      ` : `
-        <div class="cards-grid">
-          ${filtered.map(({ c, dl }) => {
-            const cat = ContractCategory[c.category] || ContractCategory.SONSTIGES;
-            const cyc = BillingCycle[c.billingCycle] || BillingCycle.MONTHLY;
-            const pctInc = latestPriceIncreasePercent(c);
-            const cpu = CostCalculator.costPerUseCents(c);
-            return `
-              <div class="card contract-card" data-open-id="${c.id}">
-                <div class="contract-top">
-                  <div style="display:flex;gap:11px;min-width:0">
-                    <div class="cat-dot" style="background:${cat.color}">${CAT_EMOJI[c.category] || "📄"}</div>
-                    <div style="min-width:0">
-                      <div class="contract-title">${c.isPinned ? "📌 " : ""}${esc(c.providerName)}</div>
-                      <div class="contract-sub">${esc(displayTitle(c))}${c.paymentMethod && c.paymentMethod !== "NONE" ? ` · ${esc(PaymentMethod[c.paymentMethod]?.shortLabel || "")}` : ""}</div>
-                    </div>
-                  </div>
-                  <div class="contract-price">
-                    <div class="amt">${CostCalculator.formatEuro(c.amountCents)}</div>
-                    <div class="cyc">pro ${esc(cyc.shortLabel)}</div>
-                  </div>
-                </div>
-                <div class="contract-meta">
-                  <span class="badge badge-${dl.urgency}">${esc(countdownText(dl, c))}</span>
-                  ${c.isTrial ? '<span class="badge badge-TRIAL">Probeabo</span>' : ""}
-                  ${pctInc ? `<span class="badge badge-PRICE">+${pctInc} % Preis</span>` : ""}
-                  ${cpu ? `<span>${CostCalculator.formatEuro(cpu)}/Nutzung</span>` : ""}
-                  ${c.satisfactionRating > 0 ? `<span>${"★".repeat(c.satisfactionRating)}</span>` : ""}
-                </div>
-                <div class="progress-bar"><div class="progress-fill" style="width:${Math.round(dl.progressFraction * 100)}%;background:${ContractUrgency[dl.urgency]?.color || "var(--primary)"}"></div></div>
-              </div>
-            `;
-          }).join("")}
-        </div>
-      `}
-    </div></div>
-    <button class="fab" id="fabAdd" aria-label="Neuer Vertrag">+</button>
-  `;
+  } catch { return false; }
 }
 
-function renderCalendar() {
-  const today = todayIso();
-  const events = DeadlineCalculator.buildCalendarEvents(Store.db.contracts, today);
-  const byDate = new Map();
-  for (const e of events) {
-    if (!byDate.has(e.date)) byDate.set(e.date, []);
-    byDate.get(e.date).push(e);
-  }
+// ---------- Kalenderblatt ----------
+/** Das oberste Blatt eines Abreißkalenders. Entscheidest du dich, reißt es ab und das nächste liegt oben. */
+const leaf = (day, big, note, cls = "") => '<div class="pad"><i></i><i></i><div class="leaf ' + cls + '"><header><b>' + monthName(day) + "</b><span>" + iso(day).slice(0, 4) + '</span></header><div class="leaf-body"><div class="daynum">' + dayOfMonth(day) + '</div><div class="leaf-text"><span>' + weekday(day) + "</span><b>" + big + "</b><small>" + note + "</small></div></div></div></div>";
+const mini = (day, cls = "") => '<span class="mini ' + cls + '"><small>' + monthName(day).slice(0, 3) + "</small><b>" + dayOfMonth(day) + "</b></span>";
+function tear(then) { const l = document.querySelector("#content .leaf"); if (!l || state.settings.reducedMotion || matchMedia("(prefers-reduced-motion: reduce)").matches) return then(); l.classList.add("tear"); setTimeout(then, 420); }
 
-  const y = state.calYear, m = state.calMonth;
-  const firstDow = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; // Mon=0..Sun=6
-  const totalDays = daysInMonth(y, m);
-  const cells = [];
-  for (let i = 0; i < firstDow; i++) cells.push("<div></div>");
-  for (let d = 1; d <= totalDays; d++) {
-    const iso = makeIso(y, m, d);
-    const evs = byDate.get(iso) || [];
-    const cls = ["cal-cell", iso === today ? "today" : "", iso === state.calSelectedIso ? "selected" : ""].join(" ");
-    const dots = evs.slice(0, 3).map((e) => {
-      const col = e.type === "TRIAL_END" ? "#7C3AED" : e.type === "CONTRACT_END" ? "#64748B" : (ContractUrgency[e.deadlineResult.urgency]?.color || "#0B5D6B");
-      return `<span class="cal-dot" style="background:${iso === state.calSelectedIso ? "#fff" : col}"></span>`;
-    }).join("");
-    cells.push(`<div class="${cls}" data-cal-day="${iso}"><span>${d}</span>${dots ? `<div class="cal-dots">${dots}</div>` : ""}</div>`);
-  }
-
-  const selectedEvs = byDate.get(state.calSelectedIso) || [];
-  const upcoming = events.filter((e) => e.date >= today).slice(0, 12);
-
-  return `
-    <div class="topbar">
-      <h1>Fristenkalender</h1>
-      <div class="topbar-actions">
-        <button class="btn btn-sm" id="calTodayBtn">Heute</button>
-      </div>
-    </div>
-    <div class="scroll"><div class="container">
-      <div class="card">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-          <button class="btn-icon" id="calPrev">‹</button>
-          <div style="font-weight:800;font-size:16px">${MONTHS_DE[m - 1]} ${y}</div>
-          <button class="btn-icon" id="calNext">›</button>
-        </div>
-        <div class="cal-grid">
-          ${["Mo","Di","Mi","Do","Fr","Sa","So"].map((w) => `<div class="cal-head">${w}</div>`).join("")}
-          ${cells.join("")}
-        </div>
-      </div>
-
-      <div class="section-title">Termine am ${formatGermanDate(state.calSelectedIso)}</div>
-      ${selectedEvs.length === 0
-        ? '<div class="card" style="color:var(--text-muted);font-size:13.5px">Keine Fristen an diesem Tag.</div>'
-        : selectedEvs.map((e) => `
-          <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer" data-open-id="${e.contract.id}">
-            <div>
-              <div style="font-weight:800">${esc(e.contract.providerName)}</div>
-              <div style="font-size:12.5px;color:var(--text-muted)">${esc(e.label)} · ${esc(displayTitle(e.contract))}</div>
-            </div>
-            <button class="btn btn-sm" data-ics-id="${e.contract.id}">.ics</button>
-          </div>
-        `).join("")}
-
-      <div class="section-title">Nächste anstehende Termine</div>
-      ${upcoming.length === 0
-        ? '<div class="card empty">Keine anstehenden Termine.</div>'
-        : upcoming.map((e) => `
-          <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer" data-open-id="${e.contract.id}">
-            <div>
-              <div style="font-weight:800">${formatGermanDate(e.date)} · ${esc(e.contract.providerName)}</div>
-              <div style="font-size:12.5px;color:var(--text-muted)">${esc(e.label)} · ${CostCalculator.formatEuro(e.contract.amountCents)}</div>
-            </div>
-            <span class="badge badge-${e.deadlineResult.urgency}">${esc(ContractUrgency[e.deadlineResult.urgency]?.displayName || "")}</span>
-          </div>
-        `).join("")}
-    </div></div>
-  `;
+// ---------- Fristen ----------
+const decide = (x) => '<div class="quick">' + btn("cancel:" + x.c.id, ico("letter") + "Kündigen", "btn-primary") + btn("keep:" + x.c.id, icon("check") + "Behalten") + "</div>";
+function renderDue() {
+  const now = T(), up = upcoming(state, now), open = up.filter((x) => !x.kept), first = open[0], soon = open.slice(1).filter((x) => x.days <= 30), rest = up.filter((x) => x !== first && !soon.includes(x)), late = waiting(state, now).filter((x) => x.days >= 14), up2 = live(state).filter((c) => !isGone(c)).map((c) => [c, rise(c)]).filter(([c, r]) => r && now - r.day <= 60 && !isKept(c, now)), any = live(state).filter((c) => plan(c, now).kind === "open");
+  if (!live(state).length) return leaf(now, "Noch kein Vertrag", "Trage deine Verträge ein, dann steht hier die nächste Frist.") + add("add", "Vertrag eintragen");
+  return '<div class="wide">' + (first ? '<div class="tap" data-act="open:' + first.c.id + '">' + leaf(first.p.day, esc(first.c.providerName), (first.p.kind === "trial" ? "Das Probeabo endet " : "Kündigen bis hier, ") + inDays(first.days), "is-" + urgency(first.days)) + "</div>" + (first.days <= 60 ? '<div class="lead">' + decide(first) + "</div>" : "") : leaf(now, "Keine Frist in Sicht", any.length ? count(any.length, "Vertrag ist", "Verträge sind") + " jederzeit kündbar." : "Alles entschieden.")) + "</div>"
+    + (soon.length ? card("Auch bald", soon.map((x) => '<div class="case"><button class="row top" data-act="open:' + x.c.id + '">' + mini(x.p.day, "is-" + urgency(x.days)) + '<span class="mid"><b>' + esc(x.c.providerName) + "</b><small>" + (x.p.kind === "trial" ? "Probeabo endet " : "Kündigen ") + inDays(x.days) + ", " + per(x.c) + "</small></span></button>" + decide(x) + "</div>").join("")) : "")
+    + (late.length ? card("Bestätigung fehlt", late.map((x) => '<div class="case"><b>' + esc(x.c.providerName) + '</b><p class="small">Vor ' + x.days + ' Tagen verschickt. Frag nach, bevor die Frist abläuft.</p><div class="quick">' + btn("confirm:" + x.c.id, "Ist da", "btn-primary") + btn("ask:" + x.c.id, "Nachfragen") + "</div></div>").join(""), "alarm") : "")
+    + up2.map(([c, r]) => card("", '<div class="row top">' + mark(c) + '<div class="mid"><b>' + esc(c.providerName) + " ist " + fix(r.pct, 0) + ' % teurer</b><p class="small">' + eur(r.from) + " auf " + eur(r.to) + ". Bei einer Preiserhöhung darfst du oft vorzeitig kündigen.</p></div></div>" + btn("cancel:" + c.id, "Wegen Preiserhöhung kündigen", "btn-block"))).join("")
+    + (rest.length ? card("Danach", rest.slice(0, more).map((x) => line("open:" + x.c.id, x.c.providerName, (x.kept ? "Behalten, nächste Frist " : x.p.kind === "trial" ? "Probeabo endet " : "Kündigen ") + inDays(x.days), "", mini(x.p.day))).join("") + (rest.length > more ? btn("more", "Mehr zeigen", "btn-block") : "")) : "")
+    + (any.length ? card("Jederzeit kündbar", '<p class="muted">' + any.slice(0, 5).map((c) => esc(c.providerName)).join(", ") + (any.length > 5 ? " und " + (any.length - 5) + " weitere" : "") + "</p><p>Zusammen " + eur(Math.round(any.reduce((a, c) => a + monthly(c), 0))) + " im Monat.</p>" + btn("filter:open", "Ansehen", "btn-block")) : "");
 }
 
-function renderStatistics() {
-  const today = todayIso();
-  const visible = Store.db.contracts.filter((c) => !isInTrash(c));
-  const active = visible.filter((c) => !isEffectiveCancelled(c));
-  const s = Store.db.settings;
-  const summary = CostCalculator.summarize(visible, today);
-  const health = ContractHealthAnalyzer.analyze(visible, s.monthlyBudgetCents, s.appLockEnabled, s.autoBackupEnabled, today);
-  const suggestions = SavingsAdvisor.analyze(visible, s.monthlyBudgetCents, today);
-  const totalSavings = SavingsAdvisor.totalPotentialYearlySavingsCents(suggestions);
-  const sim = ContractHealthAnalyzer.simulateSavings(visible, state.whatIfExcluded);
-  const projection = CostCalculator.monthlyProjection12Months(visible);
-  const maxProj = Math.max(1, ...projection.map((p) => p.amountCents));
-  const payBreakdown = ContractHealthAnalyzer.paymentMethodBreakdown(visible);
+// ---------- Verträge ----------
+const FILTERS = [["all", "Alle"], ["due", "Mit Frist"], ["open", "Jederzeit"], ["gone", "Gekündigt"]];
+let filter = "all", query = "", order = "due";
+function contractList() {
+  const now = T(), q = query.toLowerCase().split(/\s+/).filter(Boolean), l = live(state).map((c) => ({ c, p: plan(c, now) })).filter(({ c, p }) => (filter === "all" || (filter === "due" ? p.day != null : filter === "open" ? p.kind === "open" : isGone(c) || p.kind === "over")) && q.every((w) => [c.providerName, c.contractTitle, CATEGORIES[c.category][0], c.customerNumber, c.notes, ...c.tags].join(" ").toLowerCase().includes(w)));
+  const rank = ({ c, p }) => (p.day != null ? p.day : p.kind === "open" ? 1e7 : 2e7 + p.end); l.sort((a, b) => Number(b.c.isPinned) - Number(a.c.isPinned) || (order === "cost" ? monthly(b.c) - monthly(a.c) : order === "name" ? a.c.providerName.localeCompare(b.c.providerName, "de") : rank(a) - rank(b)) || a.c.id - b.c.id);
+  return l.map(({ c, p }) => '<button class="card contract' + (isGone(c) || p.kind === "over" ? " off" : "") + '" data-act="open:' + c.id + '">' + mark(c) + '<span class="mid"><b>' + esc(c.providerName) + (c.isPinned ? icon("star") : "") + "</b><small>" + esc(title(c)) + '</small><em class="' + (p.day != null && !isKept(c, now) ? "is-" + urgency(p.days) : "") + '">' + short(p) + '</em></span><span class="price num">' + eur(Math.round(monthly(c))) + "<small>im Monat</small></span></button>").join("") || card("", empty(live(state).length ? "Hier passt kein Vertrag." : "Trage deinen ersten Vertrag ein."), "wide");
+}
+const renderList = () => add("add", "Vertrag eintragen") + (live(state).length > 3 ? '<div class="wide"><input id="q" type="search" placeholder="Suchen" aria-label="Verträge suchen" value="' + esc(query) + '" autocomplete="off" /></div>' : "") + '<div class="chip-row">' + FILTERS.map(([k, n]) => '<button class="chip' + (filter === k ? " active" : "") + '" data-act="filter:' + k + '" aria-pressed="' + (filter === k) + '">' + n + "</button>").join("") + '</div><div class="wide sort"><select id="order" aria-label="Sortierung">' + options([["due", "Nächste Frist zuerst"], ["cost", "Teuerste zuerst"], ["name", "Nach Name"]], order) + '</select></div><div id="list" class="wide cards">' + contractList() + "</div>";
+function renderContract(c) {
+  const now = T(), p = plan(c, now), k = isKept(c, now), r = rise(c), use = perUse(c), h = [...c.priceHistory].sort((a, b) => a.dateEpochDay - b.dateEpochDay), max = Math.max(1, ...h.map((x) => x.amountCents));
+  return '<section class="card wide"><div class="row top">' + mark(c) + '<div class="mid"><div class="result num">' + eur(c.amountCents) + '</div><div class="small">' + CYCLES[c.billingCycle][2] + (c.billingCycle === "YEARLY" ? "" : ", " + eur(yearly(c)) + " im Jahr") + '</div></div><button class="pin' + (c.isPinned ? " on" : "") + '" data-act="pin:' + c.id + '" aria-label="Oben anheften" aria-pressed="' + c.isPinned + '">' + icon("star") + "</button></div></section>"
+    + (p.day != null ? '<div class="wide">' + leaf(p.day, p.kind === "trial" ? "Probeabo endet" : "Kündigen bis hier", inDays(p.days), "is-" + (k ? "far" : urgency(p.days))) + "</div>" : "")
+    + card(p.day != null ? "" : short(p), '<p class="tight">' + esc(explain(c, p)) + "</p>" + (k ? '<p class="small">Du behältst ihn bis zur nächsten Frist. ' + '<button class="link" data-act="unkeep:' + c.id + '">Ändern</button></p>' : "") + (isGone(c) ? "" : '<div class="quick gap2">' + btn("cancel:" + c.id, ico("letter") + "Kündigen", "btn-primary") + (p.day != null && !k ? btn("keep:" + c.id, icon("check") + "Behalten") : btn("edit:" + c.id, icon("edit") + "Ändern")) + "</div>") + '<div class="row-wrap gap2">' + (isGone(c) || (p.day != null && !k) ? btn("edit:" + c.id, icon("edit") + "Ändern", "btn-sm") : "") + (p.day != null ? btn("ics:" + c.id, icon("calendar") + "In den Kalender", "btn-sm") : "") + (isGone(c) ? btn("revive:" + c.id, "Läuft doch weiter", "btn-sm") : "") + "</div>", "wide")
+    + (isGone(c) || c.checklist.length ? card("Kündigung", steps(c) + c.checklist.map((x) => '<label class="tick"><input type="checkbox" data-check="' + c.id + ":" + x.id + '"' + (x.done ? " checked" : "") + " /><span>" + esc(CHECKLIST.find((y) => y[0] === x.id)?.[1] || x.label) + "</span></label>").join("") + (c.cancellationStatus === "CANCELLED" ? '<div class="quick gap2">' + btn("confirm:" + c.id, "Bestätigung ist da", "btn-primary") + btn("ask:" + c.id, "Nachfragen") + "</div>" : "")) : "")
+    + (h.length > 1 ? card("Preis", '<div class="prices">' + h.slice(-6).map((x) => '<div><b class="num">' + eur(x.amountCents) + '</b><i style="height:' + Math.round((70 * x.amountCents) / max) + 'px"></i><small>' + dayShort(x.dateEpochDay) + iso(x.dateEpochDay).slice(2, 4) + "</small></div>").join("") + "</div>" + (r ? '<p class="small">' + fix(r.pct, 0) + " % mehr als davor.</p>" : "")) : "")
+    + card("Vertrag", [["Bereich", CATEGORIES[c.category][0]], ["Beginn", date(c.startDateEpochDay)], ["Mindestlaufzeit", c.minimumTermMonths ? count(c.minimumTermMonths, "Monat", "Monate") : "keine"], ["Frist", rule(c)], ["Danach", c.renewalMode === "FIXED_EXTENSION" ? "je " + count(Math.max(1, c.renewalMonths), "Monat", "Monate") + " mehr" : c.renewalMode === "NONE" ? "endet von selbst" : "monatlich kündbar"], ["Kundennummer", c.customerNumber], ["Bezahlt mit", c.paymentMethod === "NONE" ? "" : PAYMENTS[c.paymentMethod]], ["Konto", c.accountHint], ["Je Nutzung", use ? eur(use) : ""], ["Erinnerung", PROFILES[c.reminderProfile][0]], ["Stichworte", c.tags.join(", ")]].filter(([, v]) => v).map(([a, b]) => res(a, b)).join("") + (c.notes ? '<p class="small notes">' + esc(c.notes) + "</p>" : ""))
+    + card("Unterlagen", (c.attachments.length ? '<div class="docs">' + c.attachments.map((a, i) => '<button data-act="doc:' + c.id + ":" + i + '">' + (isPdf(a) ? "<span>" + ico("paper") + "</span>" : '<span data-doc="' + esc(a.path) + '"></span>') + "<small>" + esc(a.label) + "</small></button>").join("") + "</div>" : '<p class="muted">Vertrag, Kündigung oder Bestätigung als Foto oder PDF ablegen.</p>') + fileBtn("docfile", icon("plus") + "Hinzufügen", "image/*,application/pdf", "btn-block"));
+}
+const steps = (c) => { const n = { ACTIVE: 0, PREPARED: 1, CANCELLED: 2, CONFIRMED: 3 }[c.cancellationStatus]; return '<div class="steps" role="img" aria-label="' + STATES[c.cancellationStatus] + '">' + ["Geschrieben", "Verschickt", "Bestätigt"].map((s, i) => '<span class="' + (i < n ? "on" : "") + '"><i>' + (i < n ? icon("check") : i + 1) + "</i>" + s + "</span>").join("") + "</div>"; };
 
-  return `
-    <div class="topbar">
-      <h1>Analyse & Sparen</h1>
-      <div class="topbar-actions">
-        <button class="btn btn-sm" id="btnExportPdf">PDF</button>
-        <button class="btn btn-sm" id="btnExportCsv">CSV</button>
-      </div>
-    </div>
-    <div class="scroll"><div class="container">
-      <div class="card">
-        <div class="score-row">
-          <div class="score-ring" style="--pct:${health.score}"><span>${health.score}</span></div>
-          <div>
-            <div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase">Vertrags-Gesundheit</div>
-            <div style="font-size:20px;font-weight:800">${esc(health.gradeLabel)}</div>
-            <div style="font-size:12.5px;color:var(--text-muted)">${health.tips.length ? `${health.tips.length} Optimierungshinweis(e)` : "Alles optimal im Griff!"}</div>
-          </div>
-        </div>
-        ${health.tips.map((t) => `
-          <div class="row">
-            <div><div class="row-title">${esc(t.title)}</div><div class="row-sub">${esc(t.subtitle)}</div></div>
-            <span class="badge badge-SOON">-${t.pointsImpact} Pkt</span>
-          </div>
-        `).join("")}
-      </div>
+// ---------- Eintragen ----------
+const addSheet = () => openModal("<h3>Vertrag eintragen</h3>" + line("scan", "Vertrag fotografieren", "Die App liest Anbieter, Preis und Frist", "", '<span class="mark">' + ico("scan") + "</span>") + line("providers", "Anbieter aussuchen", "Übliche Fristen sind schon eingetragen", "", '<span class="mark">' + icon("search") + "</span>") + line("blank", "Selbst eintragen", "", "", '<span class="mark">' + icon("edit") + "</span>") + "<p>" + btn("close", "Abbrechen", "btn-block") + "</p>");
+const provList = (q) => PROVIDERS.map((p, i) => [p, i]).filter(([p]) => (p[0] + " " + p[1] + " " + CATEGORIES[p[2]][0]).toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => a[0][0].localeCompare(b[0][0], "de")).map(([p, i]) => line("prov:" + i, p[0], esc(p[1]), "", '<span class="mark">' + ico(CATEGORIES[p[2]][1]) + "</span>")).join("") || '<p class="muted">Nicht dabei? ' + '<button class="link" data-act="blank">Selbst eintragen</button></p>';
+function providerSheet() { openModal('<h3>Anbieter</h3><input id="pq" type="search" placeholder="Suchen" aria-label="Anbieter suchen" autocomplete="off" /><div id="provs">' + provList("") + "</div><p>" + btn("close", "Abbrechen", "btn-block") + "</p>"); }
+const fromProvider = (i) => { const p = PROVIDERS[i]; return { providerName: p[0], contractTitle: p[1], category: p[2], billingCycle: p[3], minimumTermMonths: p[4], noticePeriodValue: p[5], noticePeriodUnit: p[6], noticeAnchor: p[7], renewalMode: p[8], renewalMonths: p[9], hint: "Laufzeit und Frist sind übliche Werte. Es zählt, was in deinem Vertrag steht." }; };
+let pending = [];
+/** Vertrag anlegen oder ändern. Unten steht sofort, welche Frist sich aus den Angaben ergibt. */
+function contractForm(c, pre = {}) {
+  const x = { ...DEFAULTS, startDateEpochDay: T(), ...c, ...pre }; pending = pre.attachments || [];
+  form(c ? c.providerName : "Neuer Vertrag", (pre.hint ? '<p class="small">' + esc(pre.hint) + "</p>" : "") + '<div id="cform">' + field("cn", "Anbieter", x.providerName, "text", 'autocomplete="off"') + grid(field("ct", "Vertrag oder Tarif", x.contractTitle, "text", 'autocomplete="off"') + select("cc", "Bereich", names(CATEGORIES), x.category)) + grid(field("ca", "Betrag (€)", x.amountCents ? fix(x.amountCents / 100, 2) : "", "number") + select("cz", "Zahlweise", names(CYCLES), x.billingCycle)) + field("ck", "Kundennummer", x.customerNumber, "text", 'autocapitalize="characters" autocomplete="off"')
+    + sw("cp", "Es ist ein Probeabo", x.isTrial, "", false) + '<div id="trial"' + (x.isTrial ? "" : " hidden") + ">" + field("cq", "Probeabo endet am", iso(x.trialEndDateEpochDay ?? T() + 14), "date") + "</div>"
+    + grid(field("cs", "Beginn", iso(x.startDateEpochDay), "date") + field("cm", "Mindestlaufzeit (Monate)", x.minimumTermMonths, "text", 'inputmode="numeric"')) + grid(field("cv", "Kündigungsfrist", x.noticePeriodValue, "text", 'inputmode="numeric"') + select("cu", "Einheit", names(UNITS), x.noticePeriodUnit)) + select("cb", "Kündbar", names(ANCHORS), x.noticeAnchor) + select("cr", "Wenn du nichts tust", names(RENEWALS), x.renewalMode) + '<div id="again"' + (x.renewalMode === "FIXED_EXTENSION" ? "" : " hidden") + ">" + field("cw", "Verlängert sich um (Monate)", Math.max(1, x.renewalMonths), "text", 'inputmode="numeric"') + '</div><p class="preview" id="preview" aria-live="polite"></p>'
+    + lib("Mehr angeben", "Kontakt, Erinnerung, Zahlung, Notiz", grid(field("ce", "E-Mail zum Kündigen", x.cancellationEmail, "email", 'autocomplete="off" autocapitalize="none"') + field("cx", "Webseite zum Kündigen", x.cancellationUrl, "url", 'autocomplete="off" autocapitalize="none"')) + field("cd", "Postanschrift", x.cancellationAddress, "textarea") + select("cl", "Erinnern", names(PROFILES), x.reminderProfile) + grid(select("cy", "Bezahlt mit", PAYMENTS, x.paymentMethod) + field("ch", "Konto oder Karte", x.accountHint, "text", 'maxlength="24"')) + grid(field("cg", "Nutzung im Monat", x.monthlyUsageCount || "", "text", 'inputmode="numeric" placeholder="z. B. 4"') + field("cj", "Stichworte", x.tags.join(", "))) + field("co", "Notiz", x.notes, "textarea")) + "</div>", () => {
+    const y = contractValues(); if (!y.providerName) return need("Trage den Anbieter ein."); if (Number.isNaN(y.amountCents)) return need("Prüfe den Betrag."); if (y.startDateEpochDay == null) return need("Wähle den Beginn."); if (y.isTrial && y.trialEndDateEpochDay == null) return need("Wähle, wann das Probeabo endet."); if (Number.isNaN(y.minimumTermMonths)) return need("Die Laufzeit geht von 0 bis 240 Monaten."); if (Number.isNaN(y.noticePeriodValue)) return need("Prüfe die Kündigungsfrist."); if (Number.isNaN(y.renewalMonths)) return need("Prüfe die Verlängerung."); if (Number.isNaN(y.monthlyUsageCount)) return need("Prüfe die Nutzung im Monat."); if (y.cancellationUrl && !/^https?:\/\/\S+\.\S+/.test(y.cancellationUrl)) return need("Prüfe die Webseite.");
+    if (c) { const { amountCents, ...o } = y; if (["startDateEpochDay", "minimumTermMonths", "noticePeriodValue", "noticePeriodUnit", "noticeAnchor", "renewalMode", "renewalMonths", "trialEndDateEpochDay"].some((k) => c[k] !== o[k])) c.snoozeUntilEpochDay = null; Object.assign(c, o); setPrice(c, amountCents, T()); log(c, "Geändert"); changed("Gespeichert.", true); } else { const n = make(state, { ...y, attachments: pending, ocrRawText: pre.ocrRawText || "" }); log(n, "Eingetragen"); const p = plan(n, T()); changed(p.day != null ? "Gespeichert. Kündigen bis " + date(p.day) + "." : "Gespeichert.", true); }
+  }, c ? drop(c.id, "Vertrag") : ""); preview();
+}
+const link = (s) => (s && !/^https?:\/\//i.test(s) ? "https://" + s : s);
+function contractValues() {
+  const on = document.getElementById("cp").checked, a = cents(val("ca")), renewalMode = val("cr"), n = whole("cw", 120);
+  return { providerName: val("cn"), contractTitle: val("ct"), category: val("cc"), amountCents: a ?? 0, billingCycle: val("cz"), customerNumber: val("ck"), isTrial: on, trialEndDateEpochDay: on ? fromIso(val("cq")) : null, startDateEpochDay: fromIso(val("cs")), minimumTermMonths: whole("cm", 240), noticePeriodValue: whole("cv", 365), noticePeriodUnit: val("cu"), noticeAnchor: val("cb"), renewalMode, renewalMonths: renewalMode === "FIXED_EXTENSION" ? Math.max(1, n) : 1, cancellationEmail: val("ce"), cancellationUrl: link(val("cx")), cancellationAddress: val("cd"), reminderProfile: val("cl"), paymentMethod: val("cy"), accountHint: val("ch"), monthlyUsageCount: whole("cg", 500), tags: [...new Set(val("cj").split(",").map((x) => x.trim()).filter(Boolean))], notes: val("co") };
+}
+function preview() { const e = document.getElementById("preview"); if (!e) return; const y = contractValues(); document.getElementById("trial").hidden = !y.isTrial; document.getElementById("again").hidden = y.renewalMode !== "FIXED_EXTENSION"; const bad = y.startDateEpochDay == null || (y.isTrial && y.trialEndDateEpochDay == null) || [y.minimumTermMonths, y.noticePeriodValue, y.renewalMonths].some(Number.isNaN); if (bad) { e.textContent = ""; return; } const p = plan({ ...DEFAULTS, ...y, amountCents: y.amountCents || 0 }, T()); e.innerHTML = "<b>" + short(p) + "</b>" + (p.day != null ? ", " + inDays(p.days) : "") + (p.kind === "trial" ? "" : "<br><small>" + esc(explain({ ...DEFAULTS, ...y }, p)) + "</small>"); }
+/** Fotografiert den Vertrag oder nimmt Bilder aus der Mediathek und liest die Angaben. */
+async function scan() {
+  closeModal(); if (documents) { try { const { pages } = await Native.scanDocument(); if (pages?.length) return readPages(pages); } catch (e) { if (/cancel/i.test(String(e?.message))) return; toast("Die Kamera steht gerade nicht bereit."); } return; }
+  const i = document.createElement("input"); i.type = "file"; i.accept = "image/*"; i.multiple = true; i.style.display = "none"; document.body.append(i); i.onchange = async () => { const l = [...i.files].slice(0, 12); i.remove(); try { if (l.length) readPages(await Promise.all(l.map(shrink))); } catch { toast("Das Bild lässt sich nicht öffnen."); } }; i.click();
+}
+async function readPages(pages) { toast("Wird gelesen …"); const text = [], a = []; for (const [i, b] of pages.entries()) { try { text.push((await Native?.recognize?.({ data: b }))?.text || ""); } catch {} try { a.push({ path: await storeDoc(b), label: pages.length > 1 ? "Seite " + (i + 1) : "Vertrag", mimeType: "image/jpeg", addedAtMillis: Date.now() }); } catch {} } takeText(text.join("\n"), a); }
+function takeText(text, attachments = []) { const x = readContract(text), l = foundIn(x), cat = CATEGORIES[x.category]; contractForm(null, { ...(cat && !("minimumTermMonths" in x) ? { minimumTermMonths: cat[2] } : {}), ...(cat && !("noticePeriodValue" in x) ? { noticePeriodValue: cat[3] } : {}), ...x, attachments, ocrRawText: text, hint: l.length ? "Erkannt: " + l.join(", ") + ". Bitte vergleiche alles mit dem Vertrag." : "Auf dem Bild war nichts lesbar. Trage die Angaben selbst ein, das Foto ist abgelegt." }); }
 
-      <div class="section-title">Spar-Assistent (${CostCalculator.formatEuro(totalSavings)}/Jahr möglich)</div>
-      ${suggestions.length === 0
-        ? '<div class="card" style="color:var(--text-muted);font-size:13.5px">Aktuell keine Spar-Warnungen erkannt.</div>'
-        : suggestions.map((sg) => `
-          <div class="card" ${sg.contractId ? `style="cursor:pointer" data-open-id="${sg.contractId}"` : ""}>
-            <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-              <div style="font-weight:800">${esc(sg.title)}</div>
-              <span class="badge badge-RELAXED">${CostCalculator.formatEuro(sg.potentialYearlySavingsCents)}/J</span>
-            </div>
-            <div style="font-size:13px;color:var(--text-muted);margin-top:4px">${esc(sg.description)}</div>
-          </div>
-        `).join("")}
-
-      <div class="section-title">Was-wäre-wenn Spar-Rechner</div>
-      <div class="card">
-        <div class="grid-3" style="margin-bottom:12px;text-align:center">
-          <div style="background:var(--surface-low);padding:10px;border-radius:12px"><div style="font-size:11px;color:var(--text-muted)">Monatlich</div><div style="font-weight:800;color:var(--relaxed)">${CostCalculator.formatEuro(sim.monthlySavingsCents)}</div></div>
-          <div style="background:var(--surface-low);padding:10px;border-radius:12px"><div style="font-size:11px;color:var(--text-muted)">1 Jahr</div><div style="font-weight:800;color:var(--relaxed)">${CostCalculator.formatEuro(sim.yearlySavingsCents)}</div></div>
-          <div style="background:var(--surface-low);padding:10px;border-radius:12px"><div style="font-size:11px;color:var(--text-muted)">3 Jahre</div><div style="font-weight:800;color:var(--relaxed)">${CostCalculator.formatEuro(sim.threeYearSavingsCents)}</div></div>
-        </div>
-        <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:8px">Wähle Verträge ab, um dein neues Monatslimit (${CostCalculator.formatEuro(sim.newMonthlyCents)}) zu simulieren:</div>
-        <div class="chips" style="flex-wrap:wrap;overflow:visible">
-          ${active.map((c) => `
-            <button class="chip ${state.whatIfExcluded.has(c.id) ? "active" : ""}" data-whatif="${c.id}">
-              ${state.whatIfExcluded.has(c.id) ? "✓ " : ""}${esc(c.providerName)} (${CostCalculator.formatEuro(CostCalculator.monthlyEquivalentCents(c))})
-            </button>
-          `).join("")}
-        </div>
-      </div>
-
-      <div class="section-title">12-Monats-Kostenprognose</div>
-      <div class="card">
-        <div class="bar-chart">
-          ${projection.map((p) => {
-            const h = Math.max(4, Math.round((p.amountCents / maxProj) * 100));
-            return `<div class="bar-col" title="${MONTHS_SHORT[p.month - 1]} ${p.year}: ${CostCalculator.formatEuro(p.amountCents)}">
-              <div class="bar-fill" style="height:${h}%"></div>
-              <div class="bar-lbl">${MONTHS_SHORT[p.month - 1]}</div>
-            </div>`;
-          }).join("")}
-        </div>
-      </div>
-
-      <div class="section-title">Kosten nach Kategorie</div>
-      <div class="card">
-        ${summary.categoryBreakdown.length === 0 ? '<div style="color:var(--text-muted)">Keine aktiven Verträge.</div>' : summary.categoryBreakdown.map((b) => {
-          const cat = ContractCategory[b.category] || ContractCategory.SONSTIGES;
-          return `
-            <div style="margin-bottom:10px">
-              <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:700;margin-bottom:4px">
-                <span>${CAT_EMOJI[b.category]} ${esc(cat.displayName)} (${b.contractCount})</span>
-                <span>${CostCalculator.formatEuro(b.monthlyCents)}/Mtl.</span>
-              </div>
-              <div class="progress-bar"><div class="progress-fill" style="width:${Math.round(b.share * 100)}%;background:${cat.color}"></div></div>
-            </div>
-          `;
-        }).join("")}
-      </div>
-
-      <div class="section-title">Kosten nach Zahlungsart</div>
-      <div class="card">
-        ${payBreakdown.length === 0 ? '<div style="color:var(--text-muted)">Keine aktiven Verträge.</div>' : payBreakdown.map((p) => {
-          const pm = PaymentMethod[p.method] || PaymentMethod.NONE;
-          return `
-            <div class="row">
-              <div><div class="row-title">${esc(pm.displayName)}</div><div class="row-sub">${p.count} Vertrag/Verträge · ${Math.round(p.share * 100)} %</div></div>
-              <div style="font-weight:800">${CostCalculator.formatEuro(p.monthlyCents)}/Mtl.</div>
-            </div>
-          `;
-        }).join("")}
-      </div>
-
-      <div class="section-title">Spar-Meilensteine</div>
-      <div class="card">
-        ${health.milestones.map((m) => `
-          <div style="margin-bottom:10px">
-            <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:700">
-              <span>${m.unlocked ? "🏆 " : "🎯 "}${esc(m.title)}</span>
-              <span>${Math.round(m.progress * 100)} %</span>
-            </div>
-            <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">${esc(m.subtitle)}</div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${Math.round(m.progress * 100)}%;background:${m.unlocked ? "var(--relaxed)" : "var(--primary)"}"></div></div>
-          </div>
-        `).join("")}
-      </div>
-    </div></div>
-  `;
+// ---------- Kündigen ----------
+let writing = null;
+function cancelSheet(c, reason = reasonFor(c, T())) {
+  const s = sender(), old = c.startDateEpochDay < T() - 14; writing = { c, reason };
+  openModal("<h3>" + esc(c.providerName) + " kündigen</h3>" + select("lr", "Grund", REASONS, reason) + '<p class="small">' + (reason === "WITHDRAWAL_14_DAYS" ? "Widerrufen kannst du meist nur in den ersten 14 Tagen nach Abschluss." + (old ? " Dein Vertrag begann am " + date(c.startDateEpochDay) + "." : "") : reason === "PRICE_INCREASE" ? "Ob du wegen einer Preiserhöhung kündigen darfst, steht in der Mitteilung des Anbieters." : "Der Vertrag endet dann zum " + date(endFor(c, reason, T())) + ".") + "</p>" + lib("Dein Name und deine Anschrift", s.senderName ? esc(s.senderName) : "Gehören auf jedes Schreiben", senderFields(), !s.senderName) + '<label class="fld">Text<textarea id="lt" rows="11">' + esc(letter(c, s.senderName, reason, T())) + '</textarea></label><div class="quick">' + btn("mail", ico("letter") + "E-Mail") + btn("pdf", ico("paper") + "PDF") + "</div>" + (c.cancellationUrl ? '<p><a class="btn btn-block" href="' + esc(c.cancellationUrl) + '" target="_blank">Beim Anbieter online kündigen</a></p>' : '<p class="small">Viele Anbieter haben auf ihrer Webseite einen Knopf „Verträge hier kündigen“.</p>') + '<div class="row foot">' + btn("close", "Schließen") + btn("sent", "Ist verschickt", "btn-primary grow") + "</div>");
+}
+const senderFields = () => { const s = sender(); return field("sn", "Name", s.senderName, "text", 'autocomplete="name"') + field("ss", "Straße und Hausnummer", s.senderStreet, "text", 'autocomplete="street-address"') + field("so", "Postleitzahl und Ort", s.senderCity, "text", 'autocomplete="off"') + field("se", "E-Mail", s.senderEmail, "email", 'autocomplete="email" autocapitalize="none"'); };
+function keepSender() { Object.assign(state.settings, { senderName: val("sn"), senderStreet: val("ss"), senderCity: val("so"), senderEmail: val("se") }); saveState(state); }
+const written = () => { const { c } = writing; if (c.cancellationStatus === "ACTIVE") { c.cancellationStatus = "PREPARED"; log(c, "Geschrieben"); saveState(state); } };
+function confirmForm(c) { form("Bestätigung", field("bd", "Der Vertrag endet am", iso(c.cancelledAtEpochDay ?? T()), "date") + '<p class="small">Steht auf der Bestätigung ein anderer Tag, trage ihn hier ein.</p>' + fileBtn("bf", icon("camera") + "Bestätigung ablegen", "image/*,application/pdf", "btn-block") + '<p class="small" id="bs"></p>', () => { const d = fromIso(val("bd")); if (d == null) return need("Wähle den letzten Tag."); if (pending.length) c.attachments = [...c.attachments, ...pending]; confirm(c, d); changed(c.providerName + " ist erledigt.", true); }); pending = []; }
+function renderCancel() {
+  const l = live(state), now = T(), prep = l.filter((c) => c.cancellationStatus === "PREPARED"), wait = waiting(state, now), done = l.filter((c) => c.cancellationStatus === "CONFIRMED").sort((a, b) => b.cancelledAtEpochDay - a.cancelledAtEpochDay), t = totals(state, now);
+  const box = (c, note, extra = "") => '<section class="card"><button class="row top" data-act="open:' + c.id + '">' + mark(c) + '<span class="mid"><b>' + esc(c.providerName) + "</b><small>" + note + "</small></span></button>" + steps(c) + extra + "</section>";
+  return add("pickCancel", "Vertrag kündigen") + (t.saved ? '<section class="card wide saved"><div class="result num">' + eur(t.saved) + '</div><p class="muted">im Jahr weniger durch deine Kündigungen</p></section>' : "")
+    + (prep.length ? '<h3 class="wide month">Noch verschicken</h3>' + prep.map((c) => box(c, short(plan(c, now)), '<div class="quick">' + btn("cancel:" + c.id, "Weiter", "btn-primary") + btn("unprep:" + c.id, "Verwerfen") + "</div>")).join("") : "")
+    + (wait.length ? '<h3 class="wide month">Warten auf Bestätigung</h3>' + wait.map((x) => box(x.c, (x.days ? "Vor " + count(x.days, "Tag", "Tagen") : "Heute") + " verschickt, endet am " + date(x.c.cancelledAtEpochDay), '<div class="quick">' + btn("confirm:" + x.c.id, "Ist da", "btn-primary") + btn("ask:" + x.c.id, "Nachfragen") + "</div>")).join("") : "")
+    + (done.length ? '<h3 class="wide month">Erledigt</h3>' + done.map((c) => box(c, (c.cancelledAtEpochDay >= now ? "Endet am " : "Beendet am ") + date(c.cancelledAtEpochDay) + ", " + per(c))).join("") : "") + (prep.length + wait.length + done.length ? "" : card("", empty("Hier siehst du, welche Kündigung verschickt ist und wo noch die Bestätigung fehlt."), "wide"));
 }
 
-function renderDetail() {
-  const c = getContract(state.detailId);
-  if (!c) { go("dashboard"); return ""; }
-  const today = todayIso();
-  const dl = DeadlineCalculator.calculate(c, today);
-  const cat = ContractCategory[c.category] || ContractCategory.SONSTIGES;
-  const cyc = BillingCycle[c.billingCycle] || BillingCycle.MONTHLY;
-  const checklist = c.checklist?.length ? c.checklist : defaultCancellationChecklist();
-  const chkPct = Math.round(checklistProgress({ checklist }) * 100);
-  const docs = allDocumentPaths(c);
-
-  return `
-    <div class="topbar">
-      <div style="display:flex;align-items:center;gap:8px">
-        <button class="btn-icon" id="btnBack">${ICONS.back}</button>
-        <h1>Vertragsdetails</h1>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn-icon" id="btnPinToggle" title="Anpinnen">${c.isPinned ? "📌" : "📍"}</button>
-        <button class="btn btn-sm btn-primary" id="btnEditDetail">Bearbeiten</button>
-      </div>
-    </div>
-    <div class="scroll no-nav"><div class="container">
-      <div class="hero-3d">
-        <div class="hero-label">${CAT_EMOJI[c.category]} ${esc(cat.displayName)} · ${esc(CancellationStatus[c.cancellationStatus]?.shortLabel || "Aktiv")}</div>
-        <div class="hero-amount" style="font-size:25px">${esc(c.providerName)}</div>
-        <div class="hero-sub">${esc(displayTitle(c))} · ${CostCalculator.formatEuro(c.amountCents)} / ${esc(cyc.shortLabel)} (${CostCalculator.formatEuro(CostCalculator.yearlyEquivalentCents(c))}/Jahr)</div>
-        <div class="hero-kpis">
-          <div class="hero-kpi"><div class="k">Nächste Frist</div><div class="v">${isEffectiveCancelled(c) ? "-" : formatGermanDate(dl.nextCancellationDeadline)}</div></div>
-          <div class="hero-kpi"><div class="k">Vertragsende</div><div class="v">${formatGermanDate(dl.effectiveEndDate)}</div></div>
-          <div class="hero-kpi"><div class="k">Status</div><div class="v">${esc(ContractUrgency[dl.urgency]?.displayName || "")}</div></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="field" style="margin-bottom:8px">
-          <label>Kündigungsstatus</label>
-          <select class="input" id="detailStatusSel">
-            ${Object.values(CancellationStatus).map((st) => `<option value="${st.name}" ${c.cancellationStatus === st.name ? "selected" : ""}>${esc(st.displayName)}</option>`).join("")}
-          </select>
-        </div>
-        <div class="grid-2" style="margin-top:10px">
-          <button class="btn btn-primary" id="btnOpenLetter">✉️ Kündigungsbrief</button>
-          <button class="btn" id="btnExportIcs">📅 Kalender (.ics)</button>
-          <button class="btn" id="btnSnooze">⏰ Wiedervorlage</button>
-          <button class="btn" id="btnRenew">🔄 Verlängern</button>
-          <button class="btn" id="btnDuplicate">📋 Duplizieren</button>
-          <button class="btn btn-danger" id="btnMoveTrash">🗑️ Papierkorb</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="row"><div class="row-title">Kündigungsregel</div><div class="row-sub">${esc(DeadlineCalculator.noticeSummary(c))}</div></div>
-        <div class="row"><div class="row-title">Startdatum</div><div class="row-sub">${formatGermanDate(c.startDate)} (${c.minimumTermMonths} Mon. Laufzeit)</div></div>
-        <div class="row"><div class="row-title">Verlängerung</div><div class="row-sub">${esc(RenewalMode[c.renewalMode]?.displayName || "")}</div></div>
-        ${c.customerNumber ? `<div class="row"><div class="row-title">Kunden-/Vertrags-Nr.</div><div class="row-sub">${esc(c.customerNumber)}</div></div>` : ""}
-        ${c.paymentMethod !== "NONE" ? `<div class="row"><div class="row-title">Zahlungsart</div><div class="row-sub">${esc(PaymentMethod[c.paymentMethod]?.displayName || "")}${c.accountHint ? ` (${esc(c.accountHint)})` : ""}</div></div>` : ""}
-        ${c.cancellationEmail ? `<div class="row"><div class="row-title">Kündigungs-E-Mail</div><div class="row-sub">${esc(c.cancellationEmail)}</div></div>` : ""}
-        ${c.snoozeUntil ? `<div class="row"><div class="row-title">Wiedervorlage bis</div><div class="row-sub">${formatGermanDate(c.snoozeUntil)}</div></div>` : ""}
-        ${c.notes ? `<div class="row"><div><div class="row-title">Notizen</div><div class="row-sub">${esc(c.notes)}</div></div></div>` : ""}
-      </div>
-
-      <div class="section-title">Kündigungs-Checkliste (${chkPct} %)</div>
-      <div class="card">
-        <div class="progress-bar" style="margin-bottom:10px"><div class="progress-fill" style="width:${chkPct}%"></div></div>
-        ${checklist.map((item) => `
-          <label class="row" style="cursor:pointer;justify-content:flex-start;gap:10px">
-            <input type="checkbox" data-chk="${esc(item.id)}" ${item.done ? "checked" : ""} style="width:18px;height:18px;accent-color:var(--primary)" />
-            <span style="${item.done ? "text-decoration:line-through;opacity:0.65" : ""}">${esc(item.label)}</span>
-          </label>
-        `).join("")}
-      </div>
-
-      <div class="section-title">Preishistorie</div>
-      <div class="card">
-        ${(c.priceHistory || []).length === 0
-          ? '<div style="color:var(--text-muted);font-size:13px;margin-bottom:8px">Noch keine Preisänderungen dokumentiert.</div>'
-          : [...c.priceHistory].sort((a, b) => b.dateEpochDay - a.dateEpochDay).map((p) => `
-            <div class="row">
-              <div><div class="row-title">${CostCalculator.formatEuro(p.amountCents)}</div><div class="row-sub">${esc(p.note || "Preisstand")}</div></div>
-              <div class="row-sub">${formatGermanDate(new Date(p.dateEpochDay * 86400000).toISOString().slice(0, 10))}</div>
-            </div>
-          `).join("")}
-        <button class="btn btn-sm" id="btnAddPrice" style="margin-top:6px">+ Preisänderung erfassen</button>
-      </div>
-
-      <div class="section-title">Dokumente & Scans (${docs.length})</div>
-      <div class="card">
-        ${docs.length === 0 ? '<div style="color:var(--text-muted);font-size:13px;margin-bottom:8px">Keine Belege angehängt.</div>' : docs.map((p) => `
-          <div class="row">
-            <div class="row-title">📎 ${esc(p)}</div>
-            <button class="btn btn-sm" data-view-doc="${esc(p)}">Ansehen</button>
-          </div>
-        `).join("")}
-        <div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn btn-sm" id="btnDetailScanDoc">📷 Scannen</button>
-          <label class="btn btn-sm" style="cursor:pointer">🖼️ Foto anhängen<input type="file" accept="image/*" id="detailFileInput" hidden /></label>
-        </div>
-      </div>
-
-      ${(c.auditLog || []).length ? `
-        <div class="section-title">Verlauf</div>
-        <div class="card">
-          ${[...c.auditLog].reverse().slice(0, 10).map((a) => `
-            <div class="row">
-              <div><div class="row-title">${esc(a.action)}</div><div class="row-sub">${esc(a.detail)}</div></div>
-              <div class="row-sub">${new Date(a.timestampMillis).toLocaleDateString("de-DE")}</div>
-            </div>
-          `).join("")}
-        </div>
-      ` : ""}
-    </div></div>
-  `;
+// ---------- Kosten ----------
+function renderCosts() {
+  const now = T(), t = totals(state, now), pay = payments(state, now), max = Math.max(1, ...pay.map((x) => x.cents)), top = Math.max(1, t.by[0]?.[1] || 0), b = state.settings.budgetCents, use = live(state).filter((c) => !isGone(c) && perUse(c)).sort((a, z) => perUse(z) - perUse(a)), big = pay.reduce((a, x) => (x.cents > a.cents ? x : a), pay[0]);
+  if (!live(state).some((c) => c.amountCents)) return card("", empty("Trage Beträge bei deinen Verträgen ein, dann siehst du hier deine festen Kosten."), "wide");
+  return '<section class="card wide"><p class="muted">Feste Kosten im Monat</p><div class="result num">' + eur(t.month) + "</div><p>" + eur(t.year) + " im Jahr, " + count(t.n, "Vertrag", "Verträge") + "</p>" + (b ? bar((100 * t.month) / b, t.month > b ? "bad" : "") + '<p class="small">' + (t.month > b ? eur(t.month - b) + " über deiner Grenze von " : "Noch " + eur(b - t.month) + " bis zu deiner Grenze von ") + euro(b) + ".</p>" : "") + (t.later < t.month ? '<p class="small">Nach deinen Kündigungen sind es ' + eur(t.later) + ".</p>" : "") + btn("budget", b ? "Grenze ändern" : "Grenze festlegen", "btn-sm") + "</section>"
+    + card("Abbuchungen je Monat", '<div class="cols" role="img" aria-label="Abbuchungen der nächsten zwölf Monate, höchstens ' + eur(max) + '">' + pay.map((x) => "<div><em>" + (x === big ? euro(x.cents) : "") + '</em><span><i style="height:' + ((100 * x.cents) / max).toFixed(1) + '%"></i></span><small>' + monthName(firstOf(x.n)).slice(0, 1) + "</small></div>").join("") + '</div><p class="small">Am meisten geht im ' + monthName(firstOf(big.n)) + " ab. Grundlage sind Beginn und Zahlweise.</p>", "wide")
+    + card("Wofür", t.by.map(([k, v]) => '<div class="cat"><div class="row"><span>' + CATEGORIES[k][0] + '</span><b class="num">' + eur(Math.round(v / 12)) + "</b></div>" + bar((100 * v) / top) + "</div>").join(""))
+    + (use.length ? card("Je Nutzung", use.map((c) => line("open:" + c.id, c.providerName, c.monthlyUsageCount + "-mal im Monat", '<b class="num">' + eur(perUse(c)) + "</b>")).join("") + '<p class="small">Selten genutzt heißt teuer. Die Zahl stellst du beim Vertrag ein.</p>') : "");
 }
 
-function renderEdit() {
-  const d = state.editDraft || createContract();
-  const isEdit = state.editId != null;
-  const dupes = d.providerName.trim().length >= 3
-    ? SavingsAdvisor.findPotentialDuplicatesFor(d, Store.db.contracts)
-    : [];
-  const confBadge = (field) => {
-    const cf = state.ocrConfidences[field];
-    if (!cf || cf === "NONE") return "";
-    return `<span class="badge badge-${cf === "HIGH" ? "RELAXED" : "SOON"}" style="margin-left:6px">${esc(OcrConfidence[cf]?.label || "")}</span>`;
-  };
+// ---------- Mehr ----------
+const PAGES = [["calendar", "sheet", "Kalender", "Alle Fristen und Vertragsenden"], ["sender", "person", "Absender", "Name und Anschrift für Schreiben"], ["data", "share", "Daten sichern", "Sicherung, Tabelle und Übersicht"], ["trash", "trash", "Papierkorb", "Gelöschte Verträge"], ["settings", "gear", "Einstellungen", "Farben, Erinnerung, Sperre, Datenschutz"]];
+const renderMore = () => (page ? MORE[page]() : '<div class="menu wide">' + PAGES.map(([id, ic, t, n]) => '<button data-act="page:' + id + '">' + ico(ic) + "<span><b>" + t + "</b><small>" + n + "</small></span></button>").join("") + "</div>");
+let month = 0;
+const KIND = { date: "Kündigen", trial: "Probeabo endet", end: "Vertrag endet" };
+const MORE = {
+  calendar: () => { const now = T(), n = monthOf(now) + month, a = firstOf(n), z = firstOf(n + 1) - 1, l = events(state, now, a, z), days = new Set(l.map((e) => e.day)), lead = (new Date(a * 864e5).getUTCDay() + 6) % 7; return '<section class="card wide"><div class="row"><button class="step" data-act="month:-1" aria-label="Voriger Monat"' + (month < 1 ? " disabled" : "") + ">‹</button><b>" + monthYear(a) + '</b><button class="step" data-act="month:1" aria-label="Nächster Monat">›</button></div><div class="month-grid" aria-hidden="true">' + ["M", "D", "M", "D", "F", "S", "S"].map((x) => "<small>" + x + "</small>").join("") + "<span></span>".repeat(lead) + Array.from({ length: z - a + 1 }, (_, i) => '<span class="' + (a + i === now ? "today " : "") + (days.has(a + i) ? "has" : "") + '">' + (i + 1) + "</span>").join("") + "</div></section>" + card("", l.map((e) => line("open:" + e.c.id, e.c.providerName, KIND[e.kind], "", mini(e.day, e.kind === "end" ? "" : "is-" + urgency(e.day - now)))).join("") || empty("In diesem Monat steht nichts an."), "wide") + (upcoming(state, now).length ? btn("icsAll", icon("calendar") + "Alle Fristen in den Kalender", "btn-block add") : ""); },
+  sender: () => card("", '<p class="muted">Steht auf deinen Kündigungen und bleibt auf diesem Gerät.</p>' + senderFields() + btn("senderSave", "Speichern", "btn-primary btn-block"), "wide"),
+  data: () => card("Verschlüsselte Sicherung", '<p class="muted">Mit allen Unterlagen. Ohne Passwort lässt sich die Datei nicht öffnen.</p>' + field("bkpw", "Passwort (mindestens 6 Zeichen)", "", "password", 'autocomplete="off"') + '<div class="row-wrap">' + btn("backup", "Sichern", "btn-primary") + fileBtn("bkimp", "Wiederherstellen", ".flenc,application/octet-stream") + "</div>") + card("Offene Sicherung (JSON)", '<p class="muted">Alle Einträge in lesbarer Form, ohne Unterlagen. Passt auch zur Android-App.</p><div class="row-wrap">' + btn("json", "Exportieren") + fileBtn("jsonimp", "Einlesen", ".json,application/json") + "</div>") + card("Tabelle (CSV)", '<p class="muted">Für Excel oder Numbers. Beim Einlesen kommen die Verträge dazu.</p><div class="row-wrap">' + btn("csv", "Exportieren") + fileBtn("csvimp", "Einlesen", ".csv,text/csv,text/plain") + "</div>") + card("Übersicht (PDF)", '<p class="muted">Alle Verträge auf einen Blick, zum Beispiel für den Ordner oder Angehörige.</p>' + btn("list", "Erstellen")),
+  trash: () => { const l = state.contracts.filter((c) => c.deletedAtMillis != null).sort((a, b) => b.deletedAtMillis - a.deletedAtMillis); return card("", l.map((c) => '<div class="list-item"><div class="mid"><b>' + esc(c.providerName) + '</b><div class="small">' + esc(title(c)) + ", gelöscht am " + dayShort(dayOf(c.deletedAtMillis)) + '</div></div><div class="row-wrap">' + btn("restore:" + c.id, "Zurückholen", "btn-sm") + btn("purge:" + c.id, icon("trash"), "btn-sm btn-danger", 'aria-label="Endgültig löschen"') + "</div></div>").join("") || empty("Der Papierkorb ist leer."), "wide"); },
+  settings: () => { const s = state.settings; return card("Aussehen", '<div class="swatches">' + Object.entries(THEMES).map(([k, w]) => '<button class="swatch' + (s.theme === k ? " on" : "") + '" data-act="theme:' + k + '" style="background:' + w[s.darkMode ? 2 : 1] + '" aria-label="' + w[0] + '" aria-pressed="' + (s.theme === k) + '"></button>').join("") + "</div>" + sw("darkMode", "Dunkel", s.darkMode) + sw("highContrast", "Hoher Kontrast", s.highContrast) + sw("reducedMotion", "Weniger Bewegung", s.reducedMotion))
+    + card("Erinnerung", sw("remind", "Vor jeder Frist", s.remind, "Auch wenn eine Bestätigung fehlt") + (s.remind ? field("rat", "Uhrzeit", clock(s.remindMinute), "time") + '<p class="small">Wie viele Tage vorher, stellst du bei jedem Vertrag ein.</p>' : ""))
+    + card("App-Sperre", s.pinHash ? (biometry ? sw("biometricsEnabled", biometry + " verwenden", s.biometricsEnabled) : "") + btn("lockOff", "Sperre ausschalten", "btn-block") : field("newpin", "PIN mit 4 bis 8 Ziffern", "", "password", 'inputmode="numeric" maxlength="8" autocomplete="off"') + btn("lockOn", "Sperre einschalten", "btn-block"))
+    + card("Datenschutz und Hilfe", '<p class="muted">Fristenlotse erhebt keine Daten. Alles bleibt auf diesem Gerät.</p><div class="row-wrap"><a class="btn" href="' + WEB + 'privacy.html" target="_blank">Datenschutzerklärung</a><a class="btn" href="' + WEB + 'support.html" target="_blank">Hilfe und Kontakt</a></div><p class="small">Fristenlotse ' + VERSION + ". Alle Fristen werden aus deinen Angaben berechnet. Es gilt, was in deinem Vertrag steht. Die App ersetzt keine Rechtsberatung.</p>")
+    + card("Alles löschen", '<p class="muted">Setzt die App auf den Anfang zurück.</p>' + btn("reset", "Alle Daten zurücksetzen", "btn-danger btn-block")); },
+};
 
-  return `
-    <div class="topbar">
-      <div style="display:flex;align-items:center;gap:8px">
-        <button class="btn-icon" id="btnBackEdit">${ICONS.back}</button>
-        <h1>${isEdit ? "Vertrag bearbeiten" : "Neuer Vertrag"}</h1>
-      </div>
-      <button class="btn btn-sm btn-primary" id="btnSaveContract">Speichern</button>
-    </div>
-    <div class="scroll no-nav"><div class="container">
-      <div class="card" style="display:flex;flex-wrap:wrap;gap:8px">
-        <button class="btn btn-sm btn-primary" id="btnPickTemplate">⚡ 48+ Anbieter-Vorlagen</button>
-        <button class="btn btn-sm" id="btnScanOcr">📷 Dokument scannen (OCR)</button>
-        <label class="btn btn-sm" style="cursor:pointer">🖼️ Foto-OCR<input type="file" accept="image/*" id="editPhotoOcr" hidden /></label>
-        <button class="btn btn-sm" id="btnPasteOcr">📝 Text analysieren</button>
-      </div>
-
-      ${dupes.length ? `
-        <div class="card" style="border-color:var(--soon);background:rgba(217,119,6,0.08)">
-          <div style="font-weight:800;color:var(--soon)">⚠️ Mögliches Duplikat erkannt</div>
-          <div style="font-size:13px">Ein ähnlicher Vertrag bei <strong>${esc(dupes[0].providerName)}</strong> existiert bereits.</div>
-        </div>
-      ` : ""}
-
-      <form id="contractForm" class="card">
-        <div class="field"><label>Anbieter *${confBadge("Anbieter")}</label><input class="input" name="providerName" required value="${esc(d.providerName)}" placeholder="z. B. Telekom, Netflix, Allianz" /></div>
-        <div class="field"><label>Tarif / Vertragstitel</label><input class="input" name="contractTitle" value="${esc(d.contractTitle)}" placeholder="z. B. MagentaMobil M" /></div>
-        <div class="grid-2">
-          <div class="field"><label>Kategorie</label><select class="input" name="category">${Object.values(ContractCategory).map((x) => `<option value="${x.name}" ${d.category === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-          <div class="field"><label>Betrag (€)${confBadge("Betrag")}</label><input class="input" name="amountEuro" inputmode="decimal" value="${d.amountCents ? CostCalculator.formatEuroNumber(d.amountCents) : ""}" placeholder="29,95" /></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Abrechnung</label><select class="input" name="billingCycle">${Object.values(BillingCycle).map((x) => `<option value="${x.name}" ${d.billingCycle === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-          <div class="field"><label>Startdatum${confBadge("Startdatum")}</label><input class="input" type="date" name="startDate" value="${esc(d.startDate)}" /></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Mindestlaufzeit (Monate)${confBadge("Laufzeit")}</label><input class="input" type="number" min="0" max="120" name="minimumTermMonths" value="${d.minimumTermMonths}" /></div>
-          <div class="field"><label>Kündigungsfrist (Zahl)${confBadge("Kündigungsfrist")}</label><input class="input" type="number" min="0" max="365" name="noticePeriodValue" value="${d.noticePeriodValue}" /></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Frist-Einheit</label><select class="input" name="noticePeriodUnit">${Object.values(NoticePeriodUnit).map((x) => `<option value="${x.name}" ${d.noticePeriodUnit === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-          <div class="field"><label>Frist-Bezugspunkt</label><select class="input" name="noticeAnchor">${Object.values(NoticeAnchor).map((x) => `<option value="${x.name}" ${d.noticeAnchor === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Verlängerung</label><select class="input" name="renewalMode">${Object.values(RenewalMode).map((x) => `<option value="${x.name}" ${d.renewalMode === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-          <div class="field"><label>Verlängerung (Monate)</label><input class="input" type="number" min="1" max="60" name="renewalMonths" value="${d.renewalMonths}" /></div>
-        </div>
-
-        <div class="row" style="margin:6px 0">
-          <div><div class="row-title">Probeabo / Testphase</div><div class="row-sub">Erinnert vor Ablauf der Testphase</div></div>
-          <button type="button" class="switch ${d.isTrial ? "on" : ""}" id="swTrial"></button>
-        </div>
-        ${d.isTrial ? `<div class="field"><label>Probeabo endet am</label><input class="input" type="date" name="trialEndDate" value="${esc(d.trialEndDate || plusDays(todayIso(), 14))}" /></div>` : ""}
-
-        <div class="grid-2">
-          <div class="field"><label>Erinnerungsprofil</label><select class="input" name="reminderProfile">${Object.values(ReminderProfile).map((x) => `<option value="${x.name}" ${d.reminderProfile === x.name ? "selected" : ""}>${esc(x.displayName)} (${esc(x.description)})</option>`).join("")}</select></div>
-          <div class="field"><label>Zahlungsart</label><select class="input" name="paymentMethod">${Object.values(PaymentMethod).map((x) => `<option value="${x.name}" ${d.paymentMethod === x.name ? "selected" : ""}>${esc(x.displayName)}</option>`).join("")}</select></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label>Kontohinweis (z. B. IBAN-Ende)</label><input class="input" name="accountHint" value="${esc(d.accountHint)}" placeholder="DE89 ···· 1234" /></div>
-          <div class="field"><label>Nutzungen / Monat</label><input class="input" type="number" min="0" max="500" name="monthlyUsageCount" value="${d.monthlyUsageCount}" /></div>
-        </div>
-
-        <div class="field">
-          <label>Zufriedenheit (1–5 Sterne)</label>
-          <div class="stars">
-            ${[1,2,3,4,5].map((n) => `<button type="button" class="star-btn ${n <= (d.satisfactionRating || 0) ? "on" : ""}" data-star="${n}">★</button>`).join("")}
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="field"><label>Kunden-/Vertragsnummer${confBadge("Kundennummer")}</label><input class="input" name="customerNumber" value="${esc(d.customerNumber)}" /></div>
-          <div class="field"><label>Kündigungs-E-Mail${confBadge("E-Mail")}</label><input class="input" type="email" name="cancellationEmail" value="${esc(d.cancellationEmail)}" /></div>
-        </div>
-        <div class="field"><label>Kündigungs-URL</label><input class="input" type="url" name="cancellationUrl" value="${esc(d.cancellationUrl)}" placeholder="https://…" /></div>
-        <div class="field"><label>Postadresse (für Kündigungsbrief)</label><textarea class="input" name="cancellationAddress" style="min-height:60px">${esc(d.cancellationAddress)}</textarea></div>
-        <div class="field"><label>Tags (kommagetrennt)</label><input class="input" name="tags" value="${esc((d.tags || []).join(", "))}" placeholder="Privat, Haushalt, Wichtig" /></div>
-        <div class="field"><label>Notizen</label><textarea class="input" name="notes">${esc(d.notes)}</textarea></div>
-
-        <div class="row">
-          <div><div class="row-title">Als Sparpotenzial markieren</div></div>
-          <button type="button" class="switch ${d.isSavingsCandidate ? "on" : ""}" id="swSavings"></button>
-        </div>
-        <div class="row">
-          <div><div class="row-title">Oben anpinnen</div></div>
-          <button type="button" class="switch ${d.isPinned ? "on" : ""}" id="swPinned"></button>
-        </div>
-      </form>
-    </div></div>
-  `;
+async function importText(read) {
+  try {
+    const { p, files } = await read(), n = p.contracts.length;
+    openModal("<h3>Sicherung einlesen?</h3><p>Sie enthält " + count(n, "Vertrag", "Verträge") + (files?.length ? " und " + count(files.length, "Dokument", "Dokumente") : "") + '. Alle Verträge auf diesem Gerät werden ersetzt.</p><div class="row">' + btn("close", "Abbrechen") + '<button class="btn btn-primary" id="impok">Ersetzen</button></div>');
+    document.getElementById("impok").onclick = async () => { closeModal(); try { for (const [name, b] of files || []) await storeDoc(toBase64(b), name); } catch { return toast("Die Dokumente ließen sich nicht speichern."); } state.contracts = p.contracts; for (const [k, v] of Object.entries(p.sender)) if (v) state.settings[k] = v; state.settings.onboardingDone = true; setup = false; changed("Sicherung eingelesen.", true); };
+  } catch (e) { toast(/Fristenlotse/.test(e?.message || "") ? e.message : "Die Datei lässt sich nicht lesen. Stimmt das Passwort?"); }
+}
+/** Sicherung mit Unterlagen als verschlüsseltes Archiv. Auch die Fassung der ersten Android-App lässt sich öffnen. */
+async function sealAll(pw) { const files = { "backup.json": new TextEncoder().encode(JSON.stringify(payload(state))) }; for (const c of state.contracts) for (const a of c.attachments) { const b = await readDoc(a.path); if (b) files["docs/" + fileName(a.path)] = fromBase64(b); } return encrypt(zipSync(files, { level: 6 }), pw); }
+async function openAll(bytes, pw) { const z = unzipSync(await decrypt(bytes, pw)), j = z["backup.json"] || z["contracts.json"]; return { p: readPayload(JSON.parse(new TextDecoder().decode(j))), files: Object.entries(z).filter(([n, b]) => /^(docs|documents)\/[^/]+$/.test(n) && b.length).map(([n, b]) => [fileName(n), b]) }; }
+async function resetAll() {
+  try { const p = await Cap.LocalNotifications?.getPending(); if (p?.notifications?.length) await Cap.LocalNotifications.cancel({ notifications: p.notifications.map((n) => ({ id: n.id })) }); } catch {}
+  try { await Native?.setPrivacy?.({ on: false }); } catch {}
+  try { await Cap.Filesystem?.rmdir({ path: "dokumente", directory: "DATA", recursive: true }); } catch {}
+  clearState(); location.reload();
 }
 
-function renderVault() {
-  const docs = [];
-  for (const c of Store.db.contracts.filter((x) => !isInTrash(x))) {
-    for (const p of allDocumentPaths(c)) docs.push({ path: p, contract: c });
-  }
-  return `
-    <div class="topbar">
-      <div style="display:flex;align-items:center;gap:8px">
-        <button class="btn-icon" id="btnBack">${ICONS.back}</button>
-        <h1>Dokumenten-Tresor (${docs.length})</h1>
-      </div>
-    </div>
-    <div class="scroll no-nav"><div class="container">
-      ${docs.length === 0 ? '<div class="card empty">Noch keine Vertragsscans oder Belege gespeichert.<br/>Öffne einen Vertrag, um Dokumente hinzuzufügen.</div>' : docs.map((d) => `
-        <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <div>
-            <div style="font-weight:800">${esc(d.contract.providerName)}</div>
-            <div style="font-size:12px;color:var(--text-muted)">📎 ${esc(d.path)}</div>
-          </div>
-          <button class="btn btn-sm" data-view-doc="${esc(d.path)}">Öffnen</button>
-        </div>
-      `).join("")}
-    </div></div>
-  `;
+// ---------- Aktionen ----------
+async function send(title, text) { if (Cap.Share) { try { await Cap.Share.share({ title, text }); } catch {} } else shareFile(title.replace(/\s/g, "-") + ".txt", text, title); }
+const mailto = (to, sub, body) => { const a = document.createElement("a"); a.href = "mailto:" + encodeURIComponent(to || "").replace("%40", "@") + "?subject=" + encodeURIComponent(sub) + "&body=" + encodeURIComponent(body); a.click(); };
+const safe = (s) => s.replace(/[^\wäöüÄÖÜß-]+/g, "-").replace(/^-|-$/g, "");
+const A = {
+  close: closeModal, page: (p) => { tab = 4; page = p; more = 6; month = 0; render(); }, back: () => { page = ""; render(); }, more: () => { more += 20; render(); },
+  open: (id) => { tab = 1; page = id; closeModal(); render(); }, filter: (k) => { filter = k; if (tab !== 1) query = ""; tab = 1; page = ""; render(); },
+  add: addSheet, scan, providers: providerSheet, blank: () => contractForm(null), prov: (i) => contractForm(null, fromProvider(i)), edit: (id) => contractForm(byId(id)), pin: (id) => { const c = byId(id); c.isPinned = !c.isPinned; haptic(); changed(); },
+  keep: (id) => { const c = byId(id), p = plan(c, T()); tear(() => { c.snoozeUntilEpochDay = p.day; log(c, "Behalten"); const next = upcoming(state, T()).find((x) => x.c === c)?.p.day; changed(next != null ? "Behalten. Nächste Frist: " + date(next) + "." : c.providerName + " bleibt.", true); }); }, unkeep: (id) => { byId(id).snoozeUntilEpochDay = null; changed(); },
+  cancel: (id) => { closeModal(); cancelSheet(byId(id)); }, pickCancel: () => { const l = live(state).filter((c) => !isGone(c) && plan(c, T()).kind !== "over").sort((a, b) => a.providerName.localeCompare(b.providerName, "de")); if (!l.length) return addSheet(); openModal("<h3>Welchen Vertrag?</h3>" + l.map((c) => line("cancel:" + c.id, c.providerName, esc(title(c)) + ", " + short(plan(c, T())), "", mark(c))).join("") + "<p>" + btn("close", "Abbrechen", "btn-block") + "</p>"); },
+  mail: () => { keepSender(); written(); const { c, reason } = writing, s = sender(); mailto(c.cancellationEmail, subject(c, reason), val("lt") + [s.senderStreet, s.senderCity].filter(Boolean).map((x) => "\n" + x).join("")); }, pdf: async () => { keepSender(); if (!sender().senderName) return toast("Trage zuerst deinen Namen ein."); written(); const { c, reason } = writing; await shareFile("Kuendigung-" + safe(c.providerName) + ".pdf", letterPdf(c, sender(), reason, val("lt"), T()), "Kündigung " + c.providerName); },
+  sent: () => { const { c, reason } = writing; keepSender(); closeModal(); sendOff(c, reason, T()); if (tab !== 1) { tab = 2; page = ""; } haptic("MEDIUM"); changed("Verschickt. Jetzt fehlt noch die Bestätigung.", true); }, unprep: (id) => { revive(byId(id)); changed("Verworfen.", true); }, revive: (id) => { revive(byId(id)); changed("Der Vertrag läuft weiter.", true); }, confirm: (id) => confirmForm(byId(id)),
+  ask: (id) => { const c = byId(id), d = sentDay(c), s = sender(); send("Nachfrage zur Kündigung", ["Sehr geehrte Damen und Herren,", "ich habe meinen Vertrag " + (c.contractTitle ? "„" + c.contractTitle + "“ " : "") + (c.customerNumber ? "(Kundennummer " + c.customerNumber + ") " : "") + (d ? "am " + date(d) + " " : "") + "zum " + date(c.cancelledAtEpochDay) + " gekündigt. Eine Bestätigung habe ich noch nicht bekommen. Bitte schicken Sie mir die Bestätigung mit dem Vertragsende.", "Mit freundlichen Grüßen", s.senderName].filter(Boolean).join("\n\n")); },
+  doc: async (id, i) => { const c = byId(id), a = c.attachments[Number(i)], b = await readDoc(a.path); if (!b) return openModal("<h3>" + esc(a.label) + "</h3><p>Diese Datei liegt nicht auf diesem Gerät. Unterlagen sind nur in der verschlüsselten Sicherung enthalten.</p><div class=\"row\">" + btn("undoc:" + id + ":" + i, "Eintrag entfernen", "btn-danger") + btn("close", "Schließen") + "</div>"); if (isPdf(a)) return openModal("<h3>" + esc(a.label) + '</h3><p class="muted">PDF vom ' + date(dayOf(a.addedAtMillis)) + '</p><div class="row">' + btn("undoc:" + id + ":" + i, icon("trash"), "btn-danger", 'aria-label="Dokument löschen"') + btn("docShare:" + id + ":" + i, "Öffnen", "btn-primary grow") + "</div>"); openModal('<img class="bigdoc" src="data:image/jpeg;base64,' + b + '" alt="' + esc(a.label) + '" /><div class="row foot">' + btn("undoc:" + id + ":" + i, icon("trash"), "btn-danger", 'aria-label="Dokument löschen"') + btn("docShare:" + id + ":" + i, "Teilen") + btn("close", "Schließen", "btn-primary") + "</div>"); },
+  docShare: async (id, i) => { const a = byId(id).attachments[Number(i)]; await shareFile(safe(a.label || "Dokument") + (isPdf(a) ? ".pdf" : ".jpg"), fromBase64(await readDoc(a.path)), a.label); }, undoc: (id, i) => { const c = byId(id); c.attachments = c.attachments.filter((_, k) => k !== Number(i)); closeModal(); changed("Dokument entfernt.", true); },
+  del: (id) => { byId(id).deletedAtMillis = Date.now(); if (tab === 1) page = ""; closeModal(); changed("Gelöscht. Liegt im Papierkorb.", true); }, restore: (id) => { byId(id).deletedAtMillis = null; changed("Zurückgeholt.", true); }, purge: (id) => { state.contracts = state.contracts.filter((c) => c.id !== Number(id)); changed("Endgültig gelöscht.", true); },
+  ics: (id) => { const c = byId(id), k = isKept(c, T()) ? c.snoozeUntilEpochDay + 1 : T(); shareFile("Frist-" + safe(c.providerName) + ".ics", calendar([{ c, p: plan(c, k) }], T()), "Frist " + c.providerName); }, icsAll: () => shareFile("Fristen.ics", calendar(upcoming(state, T()), T()), "Fristen"), month: (n) => { month = Math.max(0, month + Number(n)); render(); },
+  budget: () => form("Grenze im Monat", field("gb", "Höchstens (€)", state.settings.budgetCents ? fix(state.settings.budgetCents / 100, 0) : "", "number", 'placeholder="keine"'), () => { const x = cents(val("gb")); if (Number.isNaN(x)) return need("Prüfe den Betrag."); state.settings.budgetCents = x || 0; changed("Gespeichert.", true); }), senderSave: () => { keepSender(); haptic(); changed("Gespeichert."); },
+  csv: () => shareFile("Fristenlotse-Vertraege.csv", "\uFEFF" + table(state, T()), "Verträge"), json: () => shareFile("Fristenlotse-Daten.json", JSON.stringify(payload(state), null, 2), "Fristenlotse-Daten"), list: () => (live(state).length ? shareFile("Meine-Vertraege.pdf", listPdf(state, T()), "Meine Verträge") : toast("Trage zuerst einen Vertrag ein.")),
+  backup: async () => { const pw = val("bkpw"); if (pw.length < 6) return toast("Das Passwort braucht mindestens 6 Zeichen."); let b; try { b = await sealAll(pw); } catch { return toast("Die Sicherung hat nicht geklappt."); } await shareFile("Fristenlotse-Sicherung.flenc", b, "Fristenlotse-Sicherung"); },
+  setup: () => { setup = true; haptic(); render(); }, unsetup: () => { setup = false; render(); }, choose: (i) => { const n = Number(i); chosen.has(n) ? chosen.delete(n) : chosen.add(n); haptic(); const t = document.querySelector(".onboarding")?.scrollTop; render(); document.querySelector(".onboarding").scrollTop = t; },
+  begin: () => { state.settings.onboardingDone = true; setup = false; tab = 0; haptic("MEDIUM"); const now = T(); for (const i of [...chosen]) { const { hint, ...x } = fromProvider(i); make(state, { ...x, startDateEpochDay: now }); } if (chosen.size) { tab = 1; } changed(chosen.size ? "Trage jetzt Beginn und Betrag nach." : ""); },
+  example: () => { state = exampleState(state.settings); tab = 0; changed("Beispiel angelegt. Unter „Einstellungen“ kannst du alles zurücksetzen."); },
+  theme: (k) => { state.settings.theme = k; changed(); },
+  lockOn: () => { const pin = val("newpin"); if (!/^\d{4,8}$/.test(pin)) return toast("Die PIN braucht 4 bis 8 Ziffern."); state.settings.pinHash = hashPin(pin); try { Native?.setPrivacy?.({ on: true }); } catch {} changed("App-Sperre ist an."); },
+  lockOff: () => { Object.assign(state.settings, { pinHash: null, biometricsEnabled: false }); try { Native?.setPrivacy?.({ on: false }); } catch {} changed("App-Sperre ist aus."); },
+  reset: () => openModal('<h3>Alle Daten zurücksetzen?</h3><p>Verträge, Unterlagen und Einstellungen auf diesem Gerät werden gelöscht. Das lässt sich nicht rückgängig machen. Sichere deine Daten vorher unter „Daten sichern“.</p><div class="row">' + btn("close", "Abbrechen") + btn("resetNow", "Alles löschen", "btn-danger") + "</div>"), resetNow: resetAll,
+};
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab],[data-act]");
+  if (!t) return;
+  if (t.dataset.tab) { tab = Number(t.dataset.tab); page = ""; more = 6; query = ""; haptic(); return render(); }
+  const [n, ...a] = t.dataset.act.split(":"); A[n]?.(...a);
+});
+document.addEventListener("change", async (e) => {
+  const t = e.target, d = t.dataset;
+  if (d.set) { state.settings[d.set] = t.checked; if (d.set === "remind" && t.checked) { saveState(state); if (!(await remind(true))) { state.settings.remind = false; toast("Erlaube Mitteilungen in den iOS-Einstellungen."); } } changed(); }
+  else if (d.check) { const [id, k] = d.check.split(":"), c = byId(id); c.checklist = c.checklist.map((x) => (x.id === k ? { ...x, done: t.checked } : x)); haptic(); saveState(state); }
+  else if (t.id === "rat") { const [h, mi] = t.value.split(":").map(Number); state.settings.remindMinute = Number.isFinite(h * 60 + mi) ? h * 60 + mi : 540; changed(); }
+  else if (t.id === "order") { order = t.value; document.getElementById("list").innerHTML = contractList(); }
+  else if (t.id === "lr") { keepSender(); cancelSheet(writing.c, t.value); }
+  else if (t.id === "docfile" && t.files[0]) { const f = t.files[0], c = byId(page); t.value = ""; try { const { a } = await takeFile(f); c.attachments = [...c.attachments, a]; log(c, "Dokument abgelegt"); changed("Abgelegt.", true); } catch { toast("Die Datei lässt sich nicht öffnen."); } }
+  else if (t.id === "bf" && t.files[0]) { const f = t.files[0]; t.value = ""; try { const { a } = await takeFile(f); pending = [{ ...a, label: "Bestätigung" }]; document.getElementById("bs").textContent = "Wird mit abgelegt."; } catch { toast("Die Datei lässt sich nicht öffnen."); } }
+  else if (t.id === "jsonimp" && t.files[0]) { const f = t.files[0]; t.value = ""; importText(async () => { const b = new Uint8Array(await f.arrayBuffer()); if (isSealed(b)) throw new Error("Diese Fristenlotse-Sicherung ist verschlüsselt. Öffne sie oben mit dem Passwort."); return { p: readPayload(JSON.parse(new TextDecoder().decode(b))) }; }); }
+  else if (t.id === "bkimp" && t.files[0]) { const f = t.files[0], pw = val("bkpw"); t.value = ""; if (!pw) return toast("Gib zuerst das Passwort der Sicherung ein."); importText(async () => openAll(new Uint8Array(await f.arrayBuffer()), pw)); }
+  else if (t.id === "csvimp" && t.files[0]) { const f = t.files[0]; t.value = ""; const l = readTable(await f.text(), T()); if (!l.length) return toast("In der Tabelle fehlt eine Spalte „Anbieter“."); for (const x of l) make(state, x); changed(count(l.length, "Vertrag", "Verträge") + " eingelesen.", true); }
+  if (t.closest("#cform")) { if (t.id === "cc" && writingNew()) { const c = CATEGORIES[t.value]; document.getElementById("cm").value = c[2]; document.getElementById("cv").value = c[3]; document.getElementById("cu").value = "MONTHS"; document.getElementById("cb").value = c[2] ? "END_OF_TERM" : t.value === "MIETE" ? "END_OF_MONTH" : "ANYTIME"; document.getElementById("cr").value = t.value === "VERSICHERUNG" ? "FIXED_EXTENSION" : "INDEFINITE_MONTHLY"; if (t.value === "VERSICHERUNG") document.getElementById("cw").value = 12; } preview(); }
+});
+/** Neues, leeres Formular: Der Bereich darf Laufzeit und Frist vorschlagen. */
+const writingNew = () => document.querySelector(".modal-sheet h3")?.textContent === "Neuer Vertrag" && !document.querySelector(".modal-sheet > p.small");
+document.addEventListener("input", (e) => { const t = e.target; if (t.id === "q") { query = t.value; document.getElementById("list").innerHTML = contractList(); } else if (t.id === "pq") document.getElementById("provs").innerHTML = provList(t.value); else if (t.id === "sn" && writing && document.getElementById("lt")) { const b = document.getElementById("lt"), l = b.value.split("\n\n"); if (l.length > 2) { l[l.length - 1] = t.value || "[Dein Name]"; b.value = l.join("\n\n"); } } else if (t.closest("#cform")) preview(); });
+
+// ---------- Rahmen ----------
+const chosen = new Set();
+const START = ["Telekom", "Vodafone", "o2", "Netflix", "Spotify", "Amazon Prime", "Stadtwerke", "HUK-COBURG", "Allianz", "McFIT", "Deutschlandticket", "Wohnung"];
+function renderOnboarding(app) {
+  if (!setup) app.innerHTML = '<div class="onboarding"><div class="intro">' + leaf(T() + 9, "Handyvertrag", "Kündigen bis hier, in 9 Tagen", "is-soon") + '<h1>Keine Frist mehr verpassen</h1><p class="muted">Trage deine Verträge ein. Du siehst, bis wann du kündigen musst, und verschickst die Kündigung gleich von hier. Ohne Konto, ohne Werbung, auch ohne Internet.</p></div>' + btn("setup", "Los geht’s", "btn-primary btn-block big") + btn("example", "Mit Beispieldaten ansehen", "btn-block plain") + "</div>";
+  else app.innerHTML = '<div class="onboarding"><h1>Was davon hast du?</h1><p class="muted">Tippe an, was passt. Beginn und Betrag trägst du danach ein.</p><div class="kinds">' + START.map((n) => PROVIDERS.findIndex((p) => p[0] === n)).map((i) => { const p = PROVIDERS[i], on = chosen.has(i); return '<button class="kind' + (on ? " on" : "") + '" data-act="choose:' + i + '" aria-pressed="' + on + '">' + ico(CATEGORIES[p[2]][1]) + (p[2] === "MIETE" ? "Mietwohnung" : p[0]) + "</button>"; }).join("") + '</div><div class="row">' + btn("unsetup", "Zurück") + btn("begin", chosen.size ? "Fertig" : "Ohne Auswahl weiter", "btn-primary grow") + "</div></div>";
 }
-
-function renderTrash() {
-  const trashed = Store.db.contracts.filter((c) => isInTrash(c));
-  return `
-    <div class="topbar">
-      <div style="display:flex;align-items:center;gap:8px">
-        <button class="btn-icon" id="btnBack">${ICONS.back}</button>
-        <h1>Papierkorb (${trashed.length})</h1>
-      </div>
-      ${trashed.length ? '<button class="btn btn-sm btn-danger" id="btnEmptyTrash">Leeren</button>' : ""}
-    </div>
-    <div class="scroll no-nav"><div class="container">
-      ${trashed.length === 0 ? '<div class="card empty">Der Papierkorb ist leer.</div>' : trashed.map((c) => `
-        <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-          <div>
-            <div style="font-weight:800">${esc(c.providerName)}</div>
-            <div style="font-size:12.5px;color:var(--text-muted)">${esc(displayTitle(c))} · ${CostCalculator.formatEuro(c.amountCents)}</div>
-          </div>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-sm btn-primary" data-restore="${c.id}">Wiederherstellen</button>
-            <button class="btn btn-sm btn-danger" data-perm-del="${c.id}">✕</button>
-          </div>
-        </div>
-      `).join("")}
-    </div></div>
-  `;
+function renderLock(app) {
+  app.innerHTML = '<div class="lock-screen">' + icon("lock") + '<h2>Fristenlotse ist gesperrt</h2><input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" aria-label="PIN" style="max-width:220px;text-align:center;font-size:22px;letter-spacing:6px" /><p class="danger" id="pinerr"></p><div class="row-wrap" style="justify-content:center"><button class="btn btn-primary" id="unlock">Entsperren</button>' + (biometry && state.settings.biometricsEnabled ? '<button class="btn" id="bio">' + esc(biometry) + "</button>" : "") + "</div></div>";
+  const open = () => { if (verifyPin(val("pin"), state.settings.pinHash)) { locked = false; render(); } else document.getElementById("pinerr").textContent = "Die PIN stimmt nicht."; };
+  document.getElementById("unlock").onclick = open; document.getElementById("pin").onkeydown = (e) => { if (e.key === "Enter") open(); };
+  const b = document.getElementById("bio"); if (b) b.onclick = biometric;
 }
+async function biometric() { try { if ((await Native?.authenticate?.({ reason: "Fristenlotse entsperren" }))?.ok) { locked = false; render(); } } catch {} }
 
-function renderSettings() {
-  const s = Store.db.settings;
-  return `
-    <div class="topbar"><h1>Einstellungen</h1></div>
-    <div class="scroll"><div class="container">
-      <div class="section-title">Design & 3D-Look</div>
-      <div class="card">
-        <div class="row">
-          <div class="row-title">Erscheinungsbild</div>
-          <select class="input" id="setTheme" style="width:auto">
-            ${Object.values(ThemeMode).map((t) => `<option value="${t.name}" ${s.themeMode === t.name ? "selected" : ""}>${esc(t.label)}</option>`).join("")}
-          </select>
-        </div>
-        <div style="padding:10px 0;border-bottom:1px solid var(--border)">
-          <div class="row-title">Farbwelt (5 Paletten)</div>
-          <div class="swatches">
-            ${Object.values(AccentPalette).map((p) => `
-              <button class="swatch ${s.accentPalette === p.name ? "active" : ""}" data-palette="${p.name}">
-                <span class="swatch-dot" style="background:linear-gradient(135deg,${p.mid},${p.bright})"></span>${esc(p.label)}
-              </button>
-            `).join("")}
-          </div>
-        </div>
-        <div class="row"><div><div class="row-title">3D-Tiefe & Plastizität</div><div class="row-sub">Lichtkanten und weiche Tiefenschatten</div></div><button class="switch ${s.depth3DEnabled ? "on" : ""}" id="sw3D"></button></div>
-        <div class="row"><div><div class="row-title">Hoher Kontrast</div><div class="row-sub">Verstärkte Rahmen & Kontraste (WCAG AA+)</div></div><button class="switch ${s.highContrast ? "on" : ""}" id="swHC"></button></div>
-        <div class="row"><div><div class="row-title">Reduzierte Bewegung</div></div><button class="switch ${s.reducedMotion ? "on" : ""}" id="swRM"></button></div>
-      </div>
-
-      <div class="section-title">Sicherheit & Datenschutz</div>
-      <div class="card">
-        <div class="row">
-          <div><div class="row-title">App-Sperre (PIN)</div><div class="row-sub">${s.appLockEnabled ? "Aktiv – schützt deine Verträge" : "Deaktiviert"}</div></div>
-          <button class="btn btn-sm" id="btnPinSetup">${s.appLockEnabled ? "Verwalten" : "Einrichten"}</button>
-        </div>
-        ${Store.nativeFeatures.biometry ? `
-          <div class="row"><div><div class="row-title">${esc(Store.nativeFeatures.biometry)}</div><div class="row-sub">Schnelles Entsperren per Biometrie</div></div><button class="switch ${s.biometricEnabled ? "on" : ""}" id="swBio"></button></div>
-        ` : ""}
-        <div class="row"><div><div class="row-title">Sichtschutz im App-Umschalter</div><div class="row-sub">Verdeckt Vertragsdaten im Hintergrund</div></div><button class="switch ${s.privacyScreenEnabled ? "on" : ""}" id="swPrivacy"></button></div>
-      </div>
-
-      <div class="section-title">Budget & Erinnerungen</div>
-      <div class="card">
-        <div class="field">
-          <label>Monatliches Fixkosten-Budget (€, 0 = aus)</label>
-          <div style="display:flex;gap:8px">
-            <input class="input" id="setBudget" inputmode="decimal" value="${s.monthlyBudgetCents ? CostCalculator.formatEuroNumber(s.monthlyBudgetCents) : ""}" placeholder="z. B. 250,00" />
-            <button class="btn btn-primary btn-sm" id="btnSaveBudget">Speichern</button>
-          </div>
-        </div>
-        <div class="row"><div><div class="row-title">Lokale Frist-Erinnerungen</div><div class="row-sub">Benachrichtigungen direkt auf dem iPhone/iPad</div></div><button class="switch ${s.notificationsEnabled ? "on" : ""}" id="swNotif"></button></div>
-        <div class="row">
-          <div class="row-title">Standard-Erinnerungsprofil</div>
-          <select class="input" id="setDefProf" style="width:auto">
-            ${Object.values(ReminderProfile).map((p) => `<option value="${p.name}" ${s.defaultReminderProfile === p.name ? "selected" : ""}>${esc(p.displayName)}</option>`).join("")}
-          </select>
-        </div>
-      </div>
-
-      <div class="section-title">Absender für Kündigungsbriefe</div>
-      <div class="card">
-        <div class="field"><label>Vor- & Nachname</label><input class="input" id="spName" value="${esc(s.senderProfile.name)}" /></div>
-        <div class="field"><label>Straße & Hausnummer</label><input class="input" id="spStreet" value="${esc(s.senderProfile.street)}" /></div>
-        <div class="grid-2">
-          <div class="field"><label>PLZ & Ort</label><input class="input" id="spCity" value="${esc(s.senderProfile.city)}" /></div>
-          <div class="field"><label>E-Mail</label><input class="input" id="spEmail" type="email" value="${esc(s.senderProfile.email)}" /></div>
-        </div>
-        <button class="btn btn-primary btn-sm" id="btnSaveSender">Absender speichern</button>
-      </div>
-
-      <div class="section-title">Backup, Import & Export</div>
-      <div class="card">
-        <div class="row"><div><div class="row-title">Wöchentliches Auto-Backup</div><div class="row-sub">${Store.db.autoBackups.length} lokale Sicherung(en) vorhanden</div></div><button class="switch ${s.autoBackupEnabled ? "on" : ""}" id="swAutoBk"></button></div>
-        <div class="grid-2" style="margin-top:10px">
-          <button class="btn btn-sm btn-primary" id="btnEncExport">🔐 .flenc Backup exportieren</button>
-          <label class="btn btn-sm" style="cursor:pointer">🔓 .flenc importieren<input type="file" accept=".flenc,application/octet-stream" id="flencImportInput" hidden /></label>
-          <button class="btn btn-sm" id="btnSetCsvExport">📊 CSV exportieren</button>
-          <label class="btn btn-sm" style="cursor:pointer">📥 CSV importieren<input type="file" accept=".csv,text/csv" id="csvImportInput" hidden /></label>
-          <button class="btn btn-sm" id="btnSetPdfExport">📄 PDF-Übersicht</button>
-          <button class="btn btn-sm" id="btnLoadDemo">✨ Beispieldaten laden</button>
-        </div>
-      </div>
-
-      <div class="card" style="font-size:12.5px;color:var(--text-muted)">
-        <div style="font-weight:800;color:var(--text);margin-bottom:4px">Fristenlotse v4.0.0 für iOS & iPadOS</div>
-        <div>100 % offline · Kein Konto · Keine Werbung · Kein Tracking.</div>
-        <div style="margin-top:4px">Rechtlicher Hinweis: Fristberechnungen und Kündigungsvorlagen basieren auf deinen Eingaben und ersetzen keine Rechtsberatung.</div>
-        <div style="margin-top:6px">© 2026 Andrej Uvalic. Alle Rechte vorbehalten.</div>
-      </div>
-    </div></div>
-  `;
-}
-
-function renderModal() {
-  if (!state.modal) return "";
-  const m = state.modal;
-
-  if (m.type === "templates") {
-    const list = searchProviderTemplates(m.query || "");
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Deutsche Anbieter-Vorlagen (${PROVIDER_TEMPLATES.length})</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <input class="input" id="tplSearch" placeholder="Anbieter oder Kategorie suchen…" value="${esc(m.query || "")}" style="margin-bottom:10px" />
-        <div style="max-height:58vh;overflow-y:auto">
-          ${list.map((t) => `
-            <div class="row" style="cursor:pointer" data-apply-tpl="${esc(t.id)}">
-              <div>
-                <div class="row-title">${CAT_EMOJI[t.category] || "📄"} ${esc(t.providerName)}</div>
-                <div class="row-sub">${esc(t.defaultTitle)} · ${CostCalculator.formatEuro(t.defaultAmountCents)}</div>
-              </div>
-              <span class="btn btn-sm">Übernehmen</span>
-            </div>
-          `).join("")}
-        </div>
-      </div></div>
-    `;
-  }
-
-  if (m.type === "letter") {
-    const c = getContract(m.contractId);
-    const reason = m.reason || "ORDINARY";
-    const text = CancellationLetterGenerator.generatePlainText(c, Store.db.settings.senderProfile, todayIso(), reason);
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Kündigungsbrief</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <div class="chips">
-          ${Object.values(CancellationReason).map((r) => `<button class="chip ${reason === r.name ? "active" : ""}" data-letter-reason="${r.name}">${esc(r.shortLabel)}</button>`).join("")}
-        </div>
-        <pre class="letter-pre">${esc(text)}</pre>
-        <div class="grid-2" style="margin-top:12px">
-          <button class="btn btn-primary" id="btnLetterPdf">📄 Als PDF teilen</button>
-          <button class="btn" id="btnLetterCopy">📋 Text kopieren</button>
-          ${c.cancellationEmail ? `<a class="btn" style="text-decoration:none" href="mailto:${encodeURIComponent(c.cancellationEmail)}?subject=${encodeURIComponent("Kündigung " + c.providerName)}&body=${encodeURIComponent(text)}">✉️ Per E-Mail öffnen</a>` : ""}
-        </div>
-      </div></div>
-    `;
-  }
-
-  if (m.type === "snooze") {
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Wiedervorlage (Snooze)</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <p style="font-size:13.5px;color:var(--text-muted);margin-top:0">Erinnerungen für diesen Vertrag vorübergehend pausieren:</p>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          <button class="btn" data-snooze-days="7">In 7 Tagen erinnern</button>
-          <button class="btn" data-snooze-days="14">In 14 Tagen erinnern</button>
-          <button class="btn" data-snooze-days="30">In 30 Tagen erinnern</button>
-          <button class="btn" data-snooze-days="0">Wiedervorlage aufheben</button>
-        </div>
-      </div></div>
-    `;
-  }
-
-  if (m.type === "addPrice") {
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Preisänderung erfassen</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <div class="field"><label>Neuer Betrag (€)</label><input class="input" id="npAmount" inputmode="decimal" placeholder="z. B. 34,90" /></div>
-        <div class="field"><label>Datum</label><input class="input" id="npDate" type="date" value="${todayIso()}" /></div>
-        <div class="field"><label>Notiz</label><input class="input" id="npNote" placeholder="z. B. Preiserhöhung ab nächstem Monat" /></div>
-        <button class="btn btn-primary btn-block" id="btnConfirmPrice">Speichern</button>
-      </div></div>
-    `;
-  }
-
-  if (m.type === "pasteOcr") {
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Vertragstext lokal analysieren</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <textarea class="input" id="pasteOcrText" style="min-height:140px" placeholder="Vertragstext oder E-Mail hier einfügen…"></textarea>
-        <button class="btn btn-primary btn-block" id="btnRunPasteOcr" style="margin-top:10px">Felder erkennen</button>
-      </div></div>
-    `;
-  }
-
-  if (m.type === "pinSetup") {
-    const active = Store.db.settings.appLockEnabled;
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>App-Sperre (PIN)</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <div class="field"><label>Neue PIN (4–6 Ziffern)</label><input class="input" id="newPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="z. B. 2580" /></div>
-        <button class="btn btn-primary btn-block" id="btnSavePin">PIN speichern & aktivieren</button>
-        ${active ? '<button class="btn btn-danger btn-block" id="btnDisablePin" style="margin-top:8px">App-Sperre deaktivieren</button>' : ""}
-      </div></div>
-    `;
-  }
-
-  if (m.type === "docView") {
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>Dokument</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        ${m.url ? `<img src="${m.url}" alt="Vertragsdokument" style="width:100%;border-radius:12px" />` : '<div class="empty">Dokument konnte nicht geladen werden.</div>'}
-      </div></div>
-    `;
-  }
-
-  if (m.type === "passwordPrompt") {
-    return `
-      <div class="overlay" id="modalBg"><div class="sheet">
-        <div class="sheet-head"><h2>${esc(m.title)}</h2><button class="btn-icon" id="modalClose">✕</button></div>
-        <div class="field"><label>Passwort (mind. 4 Zeichen)</label><input class="input" id="pwPromptInput" type="password" placeholder="Passwort eingeben…" /></div>
-        <button class="btn btn-primary btn-block" id="btnConfirmPw">Weiter</button>
-      </div></div>
-    `;
-  }
-
-  return "";
-}
-
-function renderBottomNav() {
-  if (!["dashboard", "calendar", "statistics", "settings"].includes(state.route)) return "";
-  const tabs = [
-    ["dashboard", "Verträge", ICONS.contracts],
-    ["calendar", "Kalender", ICONS.calendar],
-    ["statistics", "Analyse", ICONS.stats],
-    ["settings", "Einstellungen", ICONS.settings],
-  ];
-  return `
-    <nav class="bottom-nav">
-      ${tabs.map(([r, lbl, ic]) => `
-        <button class="nav-btn ${state.route === r ? "active" : ""}" data-nav="${r}">${ic}<span>${lbl}</span></button>
-      `).join("")}
-    </nav>
-  `;
-}
-
-// ==================== Main Render & Event Wiring ====================
-
+const view = { at: "", top: 0 };
+let shown = -1;
 function render() {
-  applyTheme();
-  const root = $("#app");
-  if (!Store.db.settings.onboardingCompleted) {
-    root.innerHTML = renderOnboarding();
-    wireOnboarding();
-    return;
-  }
-  if (state.locked && Store.db.settings.appLockEnabled) {
-    root.innerHTML = renderAppLock();
-    wireAppLock();
-    return;
-  }
-
-  let body = "";
-  if (state.route === "dashboard") body = renderDashboard();
-  else if (state.route === "calendar") body = renderCalendar();
-  else if (state.route === "statistics") body = renderStatistics();
-  else if (state.route === "settings") body = renderSettings();
-  else if (state.route === "detail") body = renderDetail();
-  else if (state.route === "edit") body = renderEdit();
-  else if (state.route === "vault") body = renderVault();
-  else if (state.route === "trash") body = renderTrash();
-
-  root.innerHTML = body + renderBottomNav() + renderModal();
-  wireEvents();
+  const app = document.getElementById("app"); view.top = document.getElementById("content")?.scrollTop ?? 0; applyTheme();
+  if (locked) { closeModal(); return renderLock(app); }
+  if (!state.settings.onboardingDone) return renderOnboarding(app);
+  const c = tab === 1 && page ? byId(page) : null; if (tab === 1 && page && (!c || c.deletedAtMillis != null)) page = "";
+  const tabs = [["sheet", "Fristen"], ["list", "Verträge"], ["letter", "Kündigen"], ["coins", "Kosten"], ["more", "Mehr"]], name = c && page ? c.providerName : tab === 4 && page ? PAGES.find((x) => x[0] === page)[2] : tabs[tab][1], near = upcoming(state, T()).filter((x) => !x.kept && x.days <= 7).length;
+  app.innerHTML = '<header class="topbar">' + ((tab === 4 || tab === 1) && page ? '<button class="back" data-act="back" aria-label="Zurück">‹</button>' : "") + "<h1>" + esc(name) + '</h1></header><main class="content scroll" id="content">' + (c && page ? renderContract(c) : [renderDue, renderList, renderCancel, renderCosts, renderMore][tab]()) + '</main><nav class="tabbar" aria-label="Bereiche">' + tabs.map((x, i) => '<button class="tab' + (i === tab ? " active" : "") + '" data-tab="' + i + '"' + (i === tab ? ' aria-current="page"' : "") + ">" + ico(x[0]) + (i === 0 && near ? '<span class="pill">' + near + "</span>" : "") + x[1] + "</button>").join("") + "</nav>";
+  const m = document.getElementById("content"), at = tab + page; if (at === view.at) m.scrollTop = view.top; view.at = at; shown = T(); if (c) showDocs();
 }
-
-function wireOnboarding() {
-  $("#obNext")?.addEventListener("click", () => { state.onboardingStep++; render(); });
-  $("#obStartDemo")?.addEventListener("click", async () => {
-    if (Store.db.contracts.length === 0) Store.seedDemoContracts();
-    Store.db.settings.onboardingCompleted = true;
-    await Store.save();
-    await Store.rescheduleNotifications();
-    render();
-  });
-  $("#obStartBlank")?.addEventListener("click", async () => {
-    Store.db.settings.onboardingCompleted = true;
-    await Store.save();
-    render();
-  });
-}
-
-function wireAppLock() {
-  const tryUnlock = async () => {
-    const ok = await PinHasher.verify(state.pinInput, Store.db.settings.pinHash);
-    if (ok) {
-      state.locked = false;
-      state.pinInput = "";
-      state.pinError = "";
-      render();
-    } else {
-      state.pinError = "Falsche PIN";
-      state.pinInput = "";
-      render();
-    }
-  };
-  document.querySelectorAll("[data-pin]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const k = btn.dataset.pin;
-      if (k === "DEL") { state.pinInput = state.pinInput.slice(0, -1); render(); }
-      else if (k === "BIO") {
-        if (await Store.authenticateBiometric()) { state.locked = false; state.pinInput = ""; render(); }
-      } else if (state.pinInput.length < 6) {
-        state.pinInput += k;
-        render();
-      }
-    });
-  });
-  $("#pinUnlockBtn")?.addEventListener("click", tryUnlock);
-}
-
-function collectEditForm() {
-  const f = $("#contractForm");
-  if (!f) return state.editDraft;
-  const fd = new FormData(f);
-  const d = { ...state.editDraft };
-  d.providerName = String(fd.get("providerName") || "").trim();
-  d.contractTitle = String(fd.get("contractTitle") || "").trim();
-  d.category = String(fd.get("category") || "SONSTIGES");
-  d.amountCents = CostCalculator.parseEuroToCents(fd.get("amountEuro")) ?? 0;
-  d.billingCycle = String(fd.get("billingCycle") || "MONTHLY");
-  d.startDate = String(fd.get("startDate") || todayIso());
-  d.minimumTermMonths = Math.max(0, parseInt(String(fd.get("minimumTermMonths") || "0"), 10) || 0);
-  d.noticePeriodValue = Math.max(0, parseInt(String(fd.get("noticePeriodValue") || "0"), 10) || 0);
-  d.noticePeriodUnit = String(fd.get("noticePeriodUnit") || "MONTHS");
-  d.noticeAnchor = String(fd.get("noticeAnchor") || "END_OF_TERM");
-  d.renewalMode = String(fd.get("renewalMode") || "INDEFINITE_MONTHLY");
-  d.renewalMonths = Math.max(1, parseInt(String(fd.get("renewalMonths") || "12"), 10) || 12);
-  if (d.isTrial) d.trialEndDate = String(fd.get("trialEndDate") || plusDays(todayIso(), 14));
-  else d.trialEndDate = null;
-  d.reminderProfile = String(fd.get("reminderProfile") || "STANDARD");
-  d.paymentMethod = String(fd.get("paymentMethod") || "NONE");
-  d.accountHint = String(fd.get("accountHint") || "").trim();
-  d.monthlyUsageCount = Math.max(0, parseInt(String(fd.get("monthlyUsageCount") || "0"), 10) || 0);
-  d.customerNumber = String(fd.get("customerNumber") || "").trim();
-  d.cancellationEmail = String(fd.get("cancellationEmail") || "").trim();
-  d.cancellationUrl = String(fd.get("cancellationUrl") || "").trim();
-  d.cancellationAddress = String(fd.get("cancellationAddress") || "").trim();
-  d.tags = String(fd.get("tags") || "").split(",").map((x) => x.trim()).filter(Boolean);
-  d.notes = String(fd.get("notes") || "").trim();
-  return d;
-}
-
-function applyOcrTextToEdit(rawText, attachmentPath = null) {
-  const parsed = GermanContractOcrParser.parse(rawText);
-  const d = collectEditForm();
-  if (parsed.providerName) d.providerName = parsed.providerName;
-  if (parsed.category) d.category = parsed.category;
-  if (parsed.amountCents != null) d.amountCents = parsed.amountCents;
-  if (parsed.billingCycle) d.billingCycle = parsed.billingCycle;
-  if (parsed.startDate) d.startDate = parsed.startDate;
-  if (parsed.minimumTermMonths != null) d.minimumTermMonths = parsed.minimumTermMonths;
-  if (parsed.noticePeriodValue != null) d.noticePeriodValue = parsed.noticePeriodValue;
-  if (parsed.noticePeriodUnit) d.noticePeriodUnit = parsed.noticePeriodUnit;
-  if (parsed.noticeAnchor) d.noticeAnchor = parsed.noticeAnchor;
-  if (parsed.renewalMode) d.renewalMode = parsed.renewalMode;
-  if (parsed.renewalMonths != null) d.renewalMonths = parsed.renewalMonths;
-  if (parsed.customerNumber) d.customerNumber = parsed.customerNumber;
-  if (parsed.cancellationEmail) d.cancellationEmail = parsed.cancellationEmail;
-  if (parsed.cancellationUrl) d.cancellationUrl = parsed.cancellationUrl;
-  d.ocrRawText = rawText;
-  if (attachmentPath) {
-    d.documentImagePath = d.documentImagePath || attachmentPath;
-    d.attachments = [...(d.attachments || []), { path: attachmentPath, label: "Scan", mimeType: "image/jpeg", addedAtMillis: Date.now() }];
-  }
-  state.editDraft = d;
-  state.ocrConfidences = parsed.fieldConfidences;
-  state.modal = null;
-  showToast(`OCR abgeschlossen (${OcrConfidence[parsed.overallConfidence]?.label || ""})`);
-  render();
-}
-
-function wireEvents() {
-  // Bottom nav
-  document.querySelectorAll("[data-nav]").forEach((b) =>
-    b.addEventListener("click", () => { Store.haptic(); go(b.dataset.nav); })
-  );
-  // Open contract
-  document.querySelectorAll("[data-open-id]").forEach((el) =>
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
-      go("detail", { detailId: Number(el.dataset.openId) });
-    })
-  );
-  // Back buttons
-  $("#btnBack")?.addEventListener("click", () => go("dashboard"));
-  $("#btnBackEdit")?.addEventListener("click", () => state.editId ? go("detail", { detailId: state.editId }) : go("dashboard"));
-
-  // Dashboard
-  $("#btnVault")?.addEventListener("click", () => go("vault"));
-  $("#btnTrash")?.addEventListener("click", () => go("trash"));
-  $("#fabAdd")?.addEventListener("click", () => openNewContract());
-  $("#btnEmptyAdd")?.addEventListener("click", () => openNewContract());
-  $("#searchInput")?.addEventListener("input", (e) => { state.search = e.target.value; render(); const inp = $("#searchInput"); inp?.focus(); inp?.setSelectionRange(inp.value.length, inp.value.length); });
-  $("#sortSelect")?.addEventListener("change", (e) => { state.sortBy = e.target.value; render(); });
-  document.querySelectorAll("[data-sfilter]").forEach((b) => b.addEventListener("click", () => { state.statusFilter = b.dataset.sfilter; render(); }));
-  document.querySelectorAll("[data-cfilter]").forEach((b) => b.addEventListener("click", () => { state.categoryFilter = b.dataset.cfilter; render(); }));
-  document.querySelectorAll("[data-tfilter]").forEach((b) => b.addEventListener("click", () => { state.tagFilter = b.dataset.tfilter; render(); }));
-
-  // Calendar
-  $("#calPrev")?.addEventListener("click", () => { state.calMonth--; if (state.calMonth < 1) { state.calMonth = 12; state.calYear--; } render(); });
-  $("#calNext")?.addEventListener("click", () => { state.calMonth++; if (state.calMonth > 12) { state.calMonth = 1; state.calYear++; } render(); });
-  $("#calTodayBtn")?.addEventListener("click", () => { const p = parseIsoDate(todayIso()); state.calYear = p.y; state.calMonth = p.m; state.calSelectedIso = todayIso(); render(); });
-  document.querySelectorAll("[data-cal-day]").forEach((el) => el.addEventListener("click", () => { state.calSelectedIso = el.dataset.calDay; render(); }));
-  document.querySelectorAll("[data-ics-id]").forEach((b) => b.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    const c = getContract(b.dataset.icsId);
-    if (!c) return;
-    await Store.exportAndShareFile(`Frist_${c.providerName.replace(/[^a-zA-Z0-9]/g, "_")}.ics`, IcsCalendarExporter.generateIcsContent(c), "text/calendar", "Fristenlotse Kalendertermin");
-  }));
-
-  // Statistics
-  document.querySelectorAll("[data-whatif]").forEach((b) => b.addEventListener("click", () => {
-    const id = Number(b.dataset.whatif);
-    if (state.whatIfExcluded.has(id)) state.whatIfExcluded.delete(id); else state.whatIfExcluded.add(id);
-    render();
-  }));
-  const doExportPdf = async () => {
-    const bytes = buildPortfolioOverviewPdf(Store.db.contracts, todayIso());
-    await Store.exportAndShareFile(`Fristenlotse_Uebersicht_${todayIso()}.pdf`, bytes, "application/pdf", "Fristenlotse Vertragsübersicht");
-    showToast("PDF-Übersicht erstellt");
-  };
-  const doExportCsv = async () => {
-    const csv = CsvExporter.exportContracts(Store.db.contracts, todayIso());
-    await Store.exportAndShareFile(`Fristenlotse_Export_${todayIso()}.csv`, csv, "text/csv;charset=utf-8", "Fristenlotse CSV-Export");
-    showToast("CSV-Export erstellt");
-  };
-  $("#btnExportPdf")?.addEventListener("click", doExportPdf);
-  $("#btnExportCsv")?.addEventListener("click", doExportCsv);
-  $("#btnSetPdfExport")?.addEventListener("click", doExportPdf);
-  $("#btnSetCsvExport")?.addEventListener("click", doExportCsv);
-
-  // Detail
-  $("#btnEditDetail")?.addEventListener("click", () => openEditContract(state.detailId));
-  $("#btnPinToggle")?.addEventListener("click", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    c.isPinned = !c.isPinned; c.updatedAtMillis = Date.now();
-    await Store.save(); render();
-  });
-  $("#detailStatusSel")?.addEventListener("change", async (e) => {
-    const c = getContract(state.detailId); if (!c) return;
-    c.cancellationStatus = e.target.value;
-    c.isCancelled = CancellationStatus[c.cancellationStatus]?.isEffectivelyCancelled || false;
-    if (c.isCancelled && !c.cancelledAt) c.cancelledAt = todayIso();
-    c.auditLog = [...(c.auditLog || []), { timestampMillis: Date.now(), action: "Status geändert", detail: CancellationStatus[c.cancellationStatus]?.displayName || "" }];
-    c.updatedAtMillis = Date.now();
-    await Store.save(); await Store.rescheduleNotifications(); render();
-  });
-  $("#btnOpenLetter")?.addEventListener("click", () => { state.modal = { type: "letter", contractId: state.detailId, reason: "ORDINARY" }; render(); });
-  $("#btnExportIcs")?.addEventListener("click", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    await Store.exportAndShareFile(`Frist_${c.providerName.replace(/[^a-zA-Z0-9]/g, "_")}.ics`, IcsCalendarExporter.generateIcsContent(c), "text/calendar", "Fristenlotse Kalendertermin");
-    showToast("Kalendertermin (.ics) exportiert");
-  });
-  $("#btnSnooze")?.addEventListener("click", () => { state.modal = { type: "snooze", contractId: state.detailId }; render(); });
-  $("#btnRenew")?.addEventListener("click", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    const updated = DeadlineCalculator.advanceToNextPeriod(c, todayIso());
-    Object.assign(c, updated);
-    await Store.save(); await Store.rescheduleNotifications();
-    showToast("Vertrag in die nächste Laufzeit verlängert");
-    render();
-  });
-  $("#btnDuplicate")?.addEventListener("click", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    const copy = structuredClone(c);
-    copy.id = Store.nextContractId();
-    copy.providerName = `${c.providerName} (Kopie)`;
-    copy.createdAtMillis = Date.now(); copy.updatedAtMillis = Date.now();
-    Store.db.contracts.push(copy);
-    await Store.save();
-    showToast("Vertrag dupliziert");
-    go("detail", { detailId: copy.id });
-  });
-  $("#btnMoveTrash")?.addEventListener("click", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    c.deletedAtMillis = Date.now();
-    state.lastTrashedId = c.id;
-    await Store.save(); await Store.rescheduleNotifications();
-    go("dashboard");
-    showToast(`${c.providerName} in den Papierkorb verschoben`, "Rückgängig", async () => {
-      const target = getContract(state.lastTrashedId);
-      if (target) { target.deletedAtMillis = null; await Store.save(); await Store.rescheduleNotifications(); render(); }
-    });
-  });
-  document.querySelectorAll("[data-chk]").forEach((cb) => cb.addEventListener("change", async () => {
-    const c = getContract(state.detailId); if (!c) return;
-    if (!c.checklist || !c.checklist.length) c.checklist = defaultCancellationChecklist();
-    const item = c.checklist.find((x) => x.id === cb.dataset.chk);
-    if (item) item.done = cb.checked;
-    c.updatedAtMillis = Date.now();
-    await Store.save(); render();
-  }));
-  $("#btnAddPrice")?.addEventListener("click", () => { state.modal = { type: "addPrice", contractId: state.detailId }; render(); });
-  $("#btnDetailScanDoc")?.addEventListener("click", async () => {
-    try {
-      const res = await Store.scanDocumentNative();
-      const c = getContract(state.detailId);
-      if (c && res?.pages?.length) {
-        for (const p of res.pages) {
-          const fn = await Store.saveAttachment(p, "jpg");
-          c.attachments = [...(c.attachments || []), { path: fn, label: "Scan", mimeType: "image/jpeg", addedAtMillis: Date.now() }];
-        }
-        await Store.save(); showToast(`${res.pages.length} Seite(n) gespeichert`); render();
-      }
-    } catch { showToast("Dokumentscanner auf diesem Gerät nicht verfügbar"); }
-  });
-  $("#detailFileInput")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0]; const c = getContract(state.detailId);
-    if (!file || !c) return;
-    const buf = new Uint8Array(await file.arrayBuffer());
-    const fn = await Store.saveAttachment(bytesToBase64(buf), file.name.split(".").pop() || "jpg");
-    c.attachments = [...(c.attachments || []), { path: fn, label: file.name, mimeType: file.type || "image/jpeg", addedAtMillis: Date.now() }];
-    await Store.save(); showToast("Dokument angehängt"); render();
-  });
-  document.querySelectorAll("[data-view-doc]").forEach((b) => b.addEventListener("click", async () => {
-    const url = await Store.attachmentDataUrl(b.dataset.viewDoc);
-    state.modal = { type: "docView", url }; render();
-  }));
-
-  // Edit
-  $("#btnPickTemplate")?.addEventListener("click", () => { state.editDraft = collectEditForm(); state.modal = { type: "templates", query: "" }; render(); });
-  $("#btnPasteOcr")?.addEventListener("click", () => { state.editDraft = collectEditForm(); state.modal = { type: "pasteOcr" }; render(); });
-  $("#btnScanOcr")?.addEventListener("click", async () => {
-    try {
-      const scan = await Store.scanDocumentNative();
-      if (!scan?.pages?.length) return;
-      const fn = await Store.saveAttachment(scan.pages[0], "jpg");
-      const ocr = await Store.recognizeImageNative(scan.pages[0]);
-      applyOcrTextToEdit(ocr?.text || "", fn);
-    } catch { showToast("Scanner/OCR auf diesem Gerät nicht verfügbar – nutze Foto oder Text"); }
-  });
-  $("#editPhotoOcr")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
-    const b64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
-    const fn = await Store.saveAttachment(b64, "jpg");
-    if (isNative) {
-      try { const ocr = await Store.recognizeImageNative(b64); applyOcrTextToEdit(ocr?.text || "", fn); return; } catch {}
-    }
-    const d = collectEditForm();
-    d.documentImagePath = d.documentImagePath || fn;
-    d.attachments = [...(d.attachments || []), { path: fn, label: file.name, mimeType: file.type || "image/jpeg", addedAtMillis: Date.now() }];
-    state.editDraft = d;
-    showToast("Foto angehängt"); render();
-  });
-  $("#swTrial")?.addEventListener("click", () => { state.editDraft = collectEditForm(); state.editDraft.isTrial = !state.editDraft.isTrial; render(); });
-  $("#swSavings")?.addEventListener("click", () => { state.editDraft = collectEditForm(); state.editDraft.isSavingsCandidate = !state.editDraft.isSavingsCandidate; render(); });
-  $("#swPinned")?.addEventListener("click", () => { state.editDraft = collectEditForm(); state.editDraft.isPinned = !state.editDraft.isPinned; render(); });
-  document.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => {
-    state.editDraft = collectEditForm();
-    const n = Number(b.dataset.star);
-    state.editDraft.satisfactionRating = state.editDraft.satisfactionRating === n ? 0 : n;
-    render();
-  }));
-  $("#btnSaveContract")?.addEventListener("click", async () => {
-    const d = collectEditForm();
-    if (!d.providerName) { showToast("Bitte einen Anbieter angeben"); return; }
-    d.updatedAtMillis = Date.now();
-    if (state.editId != null) {
-      const existing = getContract(state.editId);
-      if (existing) {
-        d.auditLog = [...(existing.auditLog || []), { timestampMillis: Date.now(), action: "Bearbeitet", detail: d.providerName }];
-        Object.assign(existing, d);
-      }
-      await Store.save(); await Store.rescheduleNotifications();
-      showToast("Vertrag aktualisiert");
-      go("detail", { detailId: state.editId });
-    } else {
-      d.id = Store.nextContractId();
-      d.createdAtMillis = Date.now();
-      d.checklist = defaultCancellationChecklist();
-      d.auditLog = [{ timestampMillis: Date.now(), action: "Erstellt", detail: d.providerName }];
-      if (d.amountCents > 0) d.priceHistory = [{ dateEpochDay: toEpochDay(d.startDate), amountCents: d.amountCents, note: "Vertragsstart" }];
-      Store.db.contracts.push(d);
-      await Store.save(); await Store.rescheduleNotifications();
-      showToast("Vertrag gespeichert");
-      go("detail", { detailId: d.id });
-    }
-  });
-
-  // Trash
-  document.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
-    const c = getContract(b.dataset.restore); if (!c) return;
-    c.deletedAtMillis = null; await Store.save(); await Store.rescheduleNotifications(); showToast("Wiederhergestellt"); render();
-  }));
-  document.querySelectorAll("[data-perm-del]").forEach((b) => b.addEventListener("click", async () => {
-    Store.db.contracts = Store.db.contracts.filter((c) => c.id !== Number(b.dataset.permDel));
-    await Store.save(); showToast("Endgültig gelöscht"); render();
-  }));
-  $("#btnEmptyTrash")?.addEventListener("click", async () => {
-    Store.db.contracts = Store.db.contracts.filter((c) => !isInTrash(c));
-    await Store.save(); showToast("Papierkorb geleert"); render();
-  });
-
-  // Settings
-  const s = Store.db.settings;
-  $("#setTheme")?.addEventListener("change", async (e) => { s.themeMode = e.target.value; await Store.save(); render(); });
-  document.querySelectorAll("[data-palette]").forEach((b) => b.addEventListener("click", async () => { s.accentPalette = b.dataset.palette; await Store.save(); render(); }));
-  $("#sw3D")?.addEventListener("click", async () => { s.depth3DEnabled = !s.depth3DEnabled; await Store.save(); render(); });
-  $("#swHC")?.addEventListener("click", async () => { s.highContrast = !s.highContrast; await Store.save(); render(); });
-  $("#swRM")?.addEventListener("click", async () => { s.reducedMotion = !s.reducedMotion; await Store.save(); render(); });
-  $("#swBio")?.addEventListener("click", async () => { s.biometricEnabled = !s.biometricEnabled; await Store.save(); render(); });
-  $("#swPrivacy")?.addEventListener("click", async () => { s.privacyScreenEnabled = !s.privacyScreenEnabled; await Store.setPrivacyScreen(s.appLockEnabled && s.privacyScreenEnabled); await Store.save(); render(); });
-  $("#swNotif")?.addEventListener("click", async () => { s.notificationsEnabled = !s.notificationsEnabled; await Store.save(); await Store.rescheduleNotifications(); render(); });
-  $("#swAutoBk")?.addEventListener("click", async () => { s.autoBackupEnabled = !s.autoBackupEnabled; await Store.save(); render(); });
-  $("#setDefProf")?.addEventListener("change", async (e) => { s.defaultReminderProfile = e.target.value; await Store.save(); render(); });
-  $("#btnPinSetup")?.addEventListener("click", () => { state.modal = { type: "pinSetup" }; render(); });
-  $("#btnSaveBudget")?.addEventListener("click", async () => {
-    const val = $("#setBudget")?.value || "";
-    s.monthlyBudgetCents = val.trim() ? (CostCalculator.parseEuroToCents(val) ?? 0) : 0;
-    await Store.save(); showToast("Monatsbudget gespeichert"); render();
-  });
-  $("#btnSaveSender")?.addEventListener("click", async () => {
-    s.senderProfile = {
-      name: ($("#spName")?.value || "").trim(),
-      street: ($("#spStreet")?.value || "").trim(),
-      city: ($("#spCity")?.value || "").trim(),
-      email: ($("#spEmail")?.value || "").trim(),
-    };
-    await Store.save(); showToast("Absenderprofil gespeichert");
-  });
-  $("#btnLoadDemo")?.addEventListener("click", async () => {
-    const n = Store.seedDemoContracts();
-    await Store.save(); await Store.rescheduleNotifications();
-    showToast(`${n} Beispielverträge hinzugefügt`); go("dashboard");
-  });
-  $("#btnEncExport")?.addEventListener("click", () => {
-    state.modal = {
-      type: "passwordPrompt",
-      title: "Verschlüsseltes Backup (.flenc)",
-      onConfirm: async (pw) => {
-        const bytes = await Store.buildEncryptedBackupBytes(pw);
-        await Store.exportAndShareFile(`Fristenlotse_Backup_${todayIso()}.flenc`, bytes, "application/octet-stream", "Fristenlotse Backup");
-        showToast("Verschlüsseltes Backup erstellt");
-      },
-    };
-    render();
-  });
-  $("#flencImportInput")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    state.modal = {
-      type: "passwordPrompt",
-      title: "Backup entschlüsseln (.flenc)",
-      onConfirm: async (pw) => {
-        const count = await Store.restoreEncryptedBackupBytes(bytes, pw);
-        await Store.rescheduleNotifications();
-        showToast(`${count} Verträge wiederhergestellt`);
-        go("dashboard");
-      },
-    };
-    render();
-  });
-  $("#csvImportInput")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
-    const text = await file.text();
-    const res = CsvExporter.importContracts(text);
-    for (const c of res.contracts) { c.id = Store.nextContractId(); Store.db.contracts.push(c); }
-    await Store.save(); await Store.rescheduleNotifications();
-    showToast(`${res.contracts.length} Verträge importiert`);
-    go("dashboard");
-  });
-
-  // Modals
-  $("#modalClose")?.addEventListener("click", () => { state.modal = null; render(); });
-  $("#modalBg")?.addEventListener("click", (e) => { if (e.target.id === "modalBg") { state.modal = null; render(); } });
-  $("#tplSearch")?.addEventListener("input", (e) => { state.modal.query = e.target.value; render(); const inp = $("#tplSearch"); inp?.focus(); inp?.setSelectionRange(inp.value.length, inp.value.length); });
-  document.querySelectorAll("[data-apply-tpl]").forEach((el) => el.addEventListener("click", () => {
-    const t = PROVIDER_TEMPLATES.find((x) => x.id === el.dataset.applyTpl); if (!t) return;
-    state.editDraft = {
-      ...state.editDraft,
-      providerName: t.providerName,
-      contractTitle: t.defaultTitle,
-      category: t.category,
-      amountCents: t.defaultAmountCents,
-      billingCycle: t.defaultBillingCycle,
-      minimumTermMonths: t.defaultMinTermMonths,
-      noticePeriodValue: t.defaultNoticeValue,
-      noticePeriodUnit: t.defaultNoticeUnit,
-      noticeAnchor: t.defaultNoticeAnchor,
-      renewalMode: t.defaultRenewalMode,
-      renewalMonths: t.defaultRenewalMonths,
-      cancellationEmail: t.cancellationEmail,
-      cancellationUrl: t.cancellationUrl,
-      tags: [...t.defaultTags],
-    };
-    state.modal = null; showToast(`Vorlage „${t.providerName}“ übernommen`); render();
-  }));
-  document.querySelectorAll("[data-letter-reason]").forEach((b) => b.addEventListener("click", () => { state.modal.reason = b.dataset.letterReason; render(); }));
-  $("#btnLetterPdf")?.addEventListener("click", async () => {
-    const c = getContract(state.modal.contractId);
-    const txt = CancellationLetterGenerator.generatePlainText(c, Store.db.settings.senderProfile, todayIso(), state.modal.reason);
-    const pdf = buildCancellationLetterPdf(txt);
-    await Store.exportAndShareFile(`Kuendigung_${c.providerName.replace(/[^a-zA-Z0-9]/g, "_")}.pdf`, pdf, "application/pdf", "Kündigungsschreiben");
-    showToast("Kündigungs-PDF erstellt");
-  });
-  $("#btnLetterCopy")?.addEventListener("click", async () => {
-    const c = getContract(state.modal.contractId);
-    const txt = CancellationLetterGenerator.generatePlainText(c, Store.db.settings.senderProfile, todayIso(), state.modal.reason);
-    try { await navigator.clipboard.writeText(txt); showToast("Kündigungstext kopiert"); } catch { showToast("Kopieren fehlgeschlagen"); }
-  });
-  document.querySelectorAll("[data-snooze-days]").forEach((b) => b.addEventListener("click", async () => {
-    const c = getContract(state.modal.contractId); if (!c) return;
-    const days = Number(b.dataset.snoozeDays);
-    c.snoozeUntil = days > 0 ? plusDays(todayIso(), days) : null;
-    await Store.save(); await Store.rescheduleNotifications();
-    state.modal = null; showToast(days > 0 ? `Wiedervorlage in ${days} Tagen` : "Wiedervorlage aufgehoben"); render();
-  }));
-  $("#btnConfirmPrice")?.addEventListener("click", async () => {
-    const c = getContract(state.modal.contractId); if (!c) return;
-    const cents = CostCalculator.parseEuroToCents($("#npAmount")?.value);
-    if (cents == null) { showToast("Ungültiger Betrag"); return; }
-    const dt = $("#npDate")?.value || todayIso();
-    const note = ($("#npNote")?.value || "").trim();
-    c.priceHistory = [...(c.priceHistory || []), { dateEpochDay: toEpochDay(dt), amountCents: cents, note }];
-    c.amountCents = cents;
-    c.auditLog = [...(c.auditLog || []), { timestampMillis: Date.now(), action: "Preis geändert", detail: CostCalculator.formatEuro(cents) }];
-    await Store.save(); state.modal = null; showToast("Preisänderung gespeichert"); render();
-  });
-  $("#btnRunPasteOcr")?.addEventListener("click", () => {
-    const txt = $("#pasteOcrText")?.value || "";
-    if (!txt.trim()) { showToast("Bitte Text einfügen"); return; }
-    applyOcrTextToEdit(txt);
-  });
-  $("#btnSavePin")?.addEventListener("click", async () => {
-    const pin = ($("#newPinInput")?.value || "").trim();
-    if (!/^\d{4,6}$/.test(pin)) { showToast("PIN muss 4–6 Ziffern haben"); return; }
-    s.pinHash = await PinHasher.hash(pin);
-    s.appLockEnabled = true;
-    await Store.setPrivacyScreen(s.privacyScreenEnabled);
-    await Store.save(); state.modal = null; showToast("App-Sperre aktiviert"); render();
-  });
-  $("#btnDisablePin")?.addEventListener("click", async () => {
-    s.appLockEnabled = false; s.pinHash = "";
-    await Store.setPrivacyScreen(false);
-    await Store.save(); state.modal = null; showToast("App-Sperre deaktiviert"); render();
-  });
-  $("#btnConfirmPw")?.addEventListener("click", async () => {
-    const pw = $("#pwPromptInput")?.value || "";
-    if (pw.length < 4) { showToast("Mindestens 4 Zeichen"); return; }
-    const cb = state.modal?.onConfirm;
-    state.modal = null; render();
-    try { if (cb) await cb(pw); } catch { showToast("Falsches Passwort oder ungültige Datei"); }
-  });
-}
-
-// ==================== Bootstrap ====================
-
-async function boot() {
-  await Store.init();
-  if (Store.db.settings.appLockEnabled && Store.db.settings.pinHash) {
-    state.locked = true;
-  }
-  window.FL = {
-    Store,
-    state,
-    go,
-    render,
-    applyOcrTextToEdit,
-    openNewContract,
-    buildPortfolioOverviewPdf,
-    buildCancellationLetterPdf,
-  };
-  render();
-}
-
-boot();
+render(); remind();
+(async () => { try { const f = await Native?.features?.(); biometry = f?.biometry || ""; documents = Boolean(f?.documents); } catch {} try { await Native?.setPrivacy?.({ on: Boolean(state.settings.pinHash) }); } catch {} if (biometry && !document.querySelector(".modal-sheet") && !setup && (locked || page === "settings")) render(); if (locked && biometry && state.settings.biometricsEnabled) biometric(); })();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { if (state.settings.pinHash) { locked = true; render(); } } else if (shown !== T() && !document.querySelector(".modal-sheet") && !locked && !setup) { render(); remind(); } });
+// Zugriff für die automatischen Aufnahmen (ci/demo.js); im Store-Build ist __demo nie gesetzt.
+if (window.__demo) window.__gp = { exampleState, payload, readPayload, sealAll, openAll, readContract, takeText, storeDoc, readDoc, today: T, iso, A, get state() { return state; }, set state(v) { state = v; saveState(state); render(); }, go(t, k) { tab = t; page = typeof k === "string" ? k : ""; more = 6; month = 0; filter = "all"; query = ""; closeModal(); render(); } };

@@ -1,3 +1,0 @@
-NSCameraUsageDescription = "Fristenlotse uses the camera to scan contract documents and read deadlines locally via OCR. All data stays on your device.";
-NSPhotoLibraryUsageDescription = "Fristenlotse imports contract photos you select. Images stay on your device.";
-NSFaceIDUsageDescription = "Use Face ID to unlock your contracts.";

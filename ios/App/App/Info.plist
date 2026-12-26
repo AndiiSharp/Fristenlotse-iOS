@@ -7,15 +7,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>de</string>
 	<key>CFBundleLocalizations</key>
-	<array><string>de</string><string>en</string></array>
+	<array><string>de</string></array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Fristenlotse nutzt die Kamera, um Vertragsdokumente zu scannen. Die Bilder bleiben auf deinem Gerät.</string>
+	<string>Fristenlotse nutzt die Kamera, um Verträge und Bestätigungen zu fotografieren und zu lesen. Die Bilder bleiben auf deinem Gerät.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Fristenlotse liest von dir ausgewählte Fotos von Vertragsdokumenten ein. Die Bilder bleiben auf deinem Gerät.</string>
+	<string>Fristenlotse übernimmt von dir ausgewählte Fotos von Verträgen. Die Bilder bleiben auf deinem Gerät.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Mit Face ID entsperrst du deine Verträge.</string>
+	<string>Mit Face ID entsperrst du Fristenlotse.</string>
 	<key>CFBundleDisplayName</key>
         <string>Fristenlotse</string>
 	<key>CFBundleExecutable</key>
